@@ -46,7 +46,7 @@ function localKitchen(name: string) {
 
 function fakeFetch(options: { failFirstCloudReplay?: boolean } = {}) {
   const calls: Array<{ path: string; body?: Record<string, unknown> }> = [];
-  let replayFailuresRemaining = options.failFirstCloudReplay ? 2 : 0;
+  let replayFailuresRemaining = options.failFirstCloudReplay ? 3 : 0;
   const fetcher: typeof fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
