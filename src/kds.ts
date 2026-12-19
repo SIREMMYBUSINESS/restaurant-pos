@@ -129,7 +129,8 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
     const p = c.get('principal');
     const ticketId = c.req.param('ticketId');
     if (!ticketId || ticketId.length > 128) return fail(c, 400, 'ticket id is invalid');
-    const body = await c.req.json<{ status?: string }>().catch(() => ({}));
+    const body: { status?: string } = await c.req.json<{ status?: string }>()
+      .catch((): { status?: string } => ({}));
     if (!body || typeof body.status !== 'string' || !TICKET_STATUSES.includes(body.status as TicketStatus) ||
         body.status === 'cancelled') return fail(c, 400, 'status must be preparing, ready or served');
     const nextStatus = body.status as TicketStatus;
