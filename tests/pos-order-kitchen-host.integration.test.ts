@@ -46,7 +46,7 @@ function localKitchen(name: string) {
 
 function fakeFetch(options: { failFirstCloudReplay?: boolean } = {}) {
   const calls: Array<{ path: string; body?: Record<string, unknown> }> = [];
-  let replayFailed = false;
+  let replayFailuresRemaining = options.failFirstCloudReplay ? 2 : 0;
   const fetcher: typeof fetch = async (input, init = {}) => {
     const url = new URL(String(input));
     const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : undefined;
@@ -59,8 +59,8 @@ function fakeFetch(options: { failFirstCloudReplay?: boolean } = {}) {
       return Response.json({ tickets:[{ id:'cloud-ticket-kitchen', order:{ id:'cloud-order' } }], next_cursor:null });
     }
     if (url.pathname === '/kds/reconcile-local-status' && init.method === 'POST') {
-      if (options.failFirstCloudReplay && !replayFailed) {
-        replayFailed = true;
+      if (replayFailuresRemaining > 0) {
+        replayFailuresRemaining--;
         return Response.json({ error:'temporarily unavailable' }, { status:503 });
       }
       return Response.json({ event_id:body?.event_id, replayed:false, tickets:[] });
@@ -97,7 +97,7 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
       fetcher, runtime,
     });
     await host.start();
-    await host.saveDraft({
+    const saved = await host.saveDraft({
       order_type:'takeaway', lines:[{ item_id:'rice', quantity:1 }],
       local_kitchen_order:localOrder,
     });
