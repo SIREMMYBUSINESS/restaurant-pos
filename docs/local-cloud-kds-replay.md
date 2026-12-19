@@ -19,3 +19,7 @@ resolved as replay only when every immutable ledger payload hash matches.
 The LAN transport requires HTTPS for non-loopback addresses. Plain HTTP is
 permitted only for loopback development. This protects the paired hub bearer
 token when the waiter and kitchen devices communicate over the restaurant LAN.
+
+The replay cursor is derived from the immutable cloud event ledger, not wall-clock
+arrival times. A retry of an already committed event is checked against its
+stored payload before the next-version guard is evaluated.
