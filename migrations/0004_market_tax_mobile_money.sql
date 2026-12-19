@@ -37,6 +37,7 @@ ALTER TABLE orders ADD COLUMN service_charge_minor INTEGER NOT NULL DEFAULT 0
   CHECK (service_charge_minor >= 0);
 ALTER TABLE orders ADD COLUMN market_country_code_snapshot TEXT NOT NULL DEFAULT 'XX'
   CHECK (length(market_country_code_snapshot) = 2);
+ALTER TABLE orders ADD COLUMN market_pack_version_snapshot TEXT NOT NULL DEFAULT '1';
 ALTER TABLE orders ADD COLUMN tax_registration_number_snapshot TEXT;
 
 CREATE TABLE order_taxes (
@@ -68,15 +69,54 @@ CREATE TABLE business_payment_methods (
 CREATE INDEX idx_business_payment_methods_enabled
   ON business_payment_methods(business_id, enabled, kind);
 
+-- Provider references are idempotency evidence: a wallet transaction cannot be recorded twice.
+CREATE UNIQUE INDEX uq_payment_provider_reference
+  ON payments(business_id, provider, provider_reference)
+  WHERE provider_reference IS NOT NULL;
+
 -- Preserve the recorded method code separately from its tender category.
 -- `provider` on payments stores the adapter key; `provider_reference` stores the provider/staff reference.
 ALTER TABLE payments ADD COLUMN payment_method_code TEXT;
+
+CREATE TRIGGER trg_payment_method_configuration_insert
+BEFORE INSERT ON payments
+WHEN NEW.payment_method_code IS NOT NULL
+ AND NOT EXISTS (
+   SELECT 1 FROM business_payment_methods m
+   WHERE m.business_id = NEW.business_id
+     AND m.code = NEW.payment_method_code
+     AND m.kind = NEW.method
+     AND m.adapter_key = NEW.provider
+     AND m.enabled = 1
+ )
+BEGIN
+  SELECT RAISE(ABORT, 'payment method is not enabled or does not match its adapter');
+END;
+CREATE TRIGGER trg_payment_method_configuration_update
+BEFORE UPDATE OF business_id, method, provider, payment_method_code ON payments
+WHEN NEW.payment_method_code IS NOT NULL
+ AND NOT EXISTS (
+   SELECT 1 FROM business_payment_methods m
+   WHERE m.business_id = NEW.business_id
+     AND m.code = NEW.payment_method_code
+     AND m.kind = NEW.method
+     AND m.adapter_key = NEW.provider
+     AND m.enabled = 1
+ )
+BEGIN
+  SELECT RAISE(ABORT, 'payment method is not enabled or does not match its adapter');
+END;
 
 ALTER TABLE receipt_issuances ADD COLUMN tax_mode_snapshot TEXT NOT NULL DEFAULT 'exclusive'
   CHECK (tax_mode_snapshot IN ('inclusive','exclusive'));
 ALTER TABLE receipt_issuances ADD COLUMN currency_decimals_snapshot INTEGER NOT NULL DEFAULT 2
   CHECK (currency_decimals_snapshot BETWEEN 0 AND 4);
 ALTER TABLE receipt_issuances ADD COLUMN tax_registration_number_snapshot TEXT;
+ALTER TABLE receipt_issuances ADD COLUMN tax_minor_snapshot INTEGER NOT NULL DEFAULT 0
+  CHECK (tax_minor_snapshot >= 0);
+ALTER TABLE receipt_issuances ADD COLUMN total_minor_snapshot INTEGER NOT NULL DEFAULT 0
+  CHECK (total_minor_snapshot >= 0);
+ALTER TABLE receipt_issuances ADD COLUMN currency_snapshot TEXT NOT NULL DEFAULT 'USD';
 
 -- Replace the original total formula with one that distinguishes inclusive and exclusive tax.
 DROP TRIGGER IF EXISTS trg_order_total_consistency_insert;
@@ -104,7 +144,7 @@ DROP TRIGGER IF EXISTS trg_paid_order_totals_immutable;
 CREATE TRIGGER trg_paid_order_totals_immutable
 BEFORE UPDATE OF currency, subtotal_minor, tax_minor, discount_minor, total_minor,
                  tax_mode, service_charge_minor, market_country_code_snapshot,
-                 tax_registration_number_snapshot ON orders
+                 market_pack_version_snapshot, tax_registration_number_snapshot ON orders
 WHEN EXISTS (
   SELECT 1 FROM payments p
   WHERE p.business_id = OLD.business_id
