@@ -1,10 +1,24 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { createServer as createHttpServer, type IncomingMessage, type Server as HttpServer, type ServerResponse } from 'node:http';
+import { createServer as createHttpsServer, type Server as HttpsServer } from 'node:https';
 import type { HubIdentity, KitchenStatus, KitchenStatusEvent, LocalKitchenOrder, LocalKitchenHubService } from '../src/local-kitchen-hub';
 
 export type HubAuthenticator = (bearerToken: string) => Promise<HubIdentity | null> | HubIdentity | null;
+export type HubPairingRoutes = {
+  exchange(code: string, deviceLabel?: string): {
+    token: string; tokenType: 'Bearer'; expiresAt: string;
+    device: { deviceId: string; businessId: string; outletId: string; role: string; deviceLabel: string };
+  };
+  rotate(token: string): {
+    token: string; tokenType: 'Bearer'; expiresAt: string;
+    device: { deviceId: string; businessId: string; outletId: string; role: string; deviceLabel: string };
+  };
+  revokeDevice(actor: HubIdentity, deviceId: string): void;
+};
 export type LocalHubServerOptions = {
   maxBodyBytes?: number;
   allowOrigin?: string;
+  pairing?: HubPairingRoutes;
+  tls?: { key: Buffer; cert: Buffer };
 };
 
 function send(response: ServerResponse, status: number, body: unknown, allowOrigin?: string): void {
@@ -34,7 +48,9 @@ async function readJson(request: IncomingMessage, maxBytes: number): Promise<Rec
 function errorStatus(error: unknown): number {
   const message = error instanceof Error ? error.message : '';
   if (message === 'role_forbidden') return 403;
-  if (message === 'ticket_not_found') return 404;
+  if (message === 'ticket_not_found' || message === 'device_not_found') return 404;
+  if (message === 'unauthorized' || message === 'invalid_pairing_code') return 401;
+  if (message === 'token_rotation_failed') return 409;
   if (message.includes('conflict') || message.includes('stale_or_invalid_transition')) return 409;
   if (message === 'request_too_large') return 413;
   if (error instanceof TypeError || error instanceof SyntaxError) return 400;
@@ -44,16 +60,16 @@ function errorStatus(error: unknown): number {
 /**
  * HTTP adapter for a restaurant-local hub. Authentication is mandatory on
  * every kitchen route; scope and device identity come only from the authenticator.
- * Bind to loopback by default. A later pairing/runtime layer must explicitly
- * opt into a LAN interface and its transport-security policy.
+ * Bind to loopback by default. LAN callers must provide TLS credentials in
+ * options and an explicit non-loopback host in the daemon configuration.
  */
 export function createLocalKitchenHttpServer(
   service: LocalKitchenHubService,
   authenticate: HubAuthenticator,
   options: LocalHubServerOptions = {},
-): Server {
+): HttpServer | HttpsServer {
   const maxBodyBytes = options.maxBodyBytes ?? 256 * 1024;
-  return createServer(async (request, response) => {
+  const handler = async (request: IncomingMessage, response: ServerResponse) => {
     const url = new URL(request.url ?? '/', 'http://127.0.0.1');
     const origin = request.headers.origin;
     if (request.method === 'OPTIONS') {
@@ -80,6 +96,27 @@ export function createLocalKitchenHttpServer(
       return;
     }
 
+    if (request.method === 'POST' && url.pathname === '/v1/pair/exchange') {
+      if (!options.pairing) {
+        send(response, 503, { error: 'pairing_unavailable' }, options.allowOrigin);
+        return;
+      }
+      try {
+        const body = await readJson(request, maxBodyBytes);
+        const result = options.pairing.exchange(
+          String(body.pairingCode ?? ''),
+          typeof body.deviceLabel === 'string' ? body.deviceLabel : undefined,
+        );
+        send(response, 201, result, options.allowOrigin);
+      } catch (error) {
+        const status = errorStatus(error);
+        send(response, status, {
+          error: status === 500 ? 'pairing_unavailable' : (error instanceof Error ? error.message : 'invalid_request'),
+        }, options.allowOrigin);
+      }
+      return;
+    }
+
     const match = /^Bearer ([A-Za-z0-9._~-]{32,256})$/.exec(request.headers.authorization ?? '');
     if (!match) {
       send(response, 401, { error: 'unauthorized' }, options.allowOrigin);
@@ -90,6 +127,24 @@ export function createLocalKitchenHttpServer(
       const identity = await authenticate(match[1]);
       if (!identity) {
         send(response, 401, { error: 'unauthorized' }, options.allowOrigin);
+        return;
+      }
+      if (request.method === 'POST' && url.pathname === '/v1/devices/me/rotate') {
+        if (!options.pairing) {
+          send(response, 503, { error: 'pairing_unavailable' }, options.allowOrigin);
+          return;
+        }
+        send(response, 200, options.pairing.rotate(match[1]), options.allowOrigin);
+        return;
+      }
+      const revokeMatch = /^\\/v1\\/devices\\/([^/]+)\\/revoke$/.exec(url.pathname);
+      if (request.method === 'POST' && revokeMatch) {
+        if (!options.pairing) {
+          send(response, 503, { error: 'pairing_unavailable' }, options.allowOrigin);
+          return;
+        }
+        options.pairing.revokeDevice(identity, decodeURIComponent(revokeMatch[1]));
+        send(response, 200, { status: 'revoked', deviceId: decodeURIComponent(revokeMatch[1]) }, options.allowOrigin);
         return;
       }
       if (request.method === 'GET' && url.pathname === '/v1/kitchen/tickets') {
@@ -139,5 +194,7 @@ export function createLocalKitchenHttpServer(
         error: status === 500 ? 'local_hub_unavailable' : (error instanceof Error ? error.message : 'invalid_request'),
       }, options.allowOrigin);
     }
-  });
+  };
+  if (options.tls) return createHttpsServer(options.tls, handler);
+  return createHttpServer(handler);
 }
