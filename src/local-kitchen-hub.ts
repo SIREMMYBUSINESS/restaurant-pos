@@ -232,7 +232,7 @@ export class MemoryLocalKitchenRepository implements LocalKitchenRepository {
   }
   async listEvents(scope: HubScope, localTicketId: string, afterVersion: number) {
     if (!this.tickets.has(this.key(scope, localTicketId))) return [];
-    const prefix = `${scope.businessId}/${scope.outletId/`;
+    const prefix = `${scope.businessId}/${scope.outletId}/`;
     return [...this.events.entries()].filter(([key, event]) => key.startsWith(prefix) &&
       event.localTicketId === localTicketId && event.expectedVersion > afterVersion)
       .map(([, event]) => event)
