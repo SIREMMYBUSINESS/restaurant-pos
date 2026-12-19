@@ -107,7 +107,7 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
     assert.equal(localRows[0].delivery, 'delivered');
     assert.equal(calls.some((call) => call.path === '/orders'), false);
 
-    await local.coordinator.changeStatus(localRows[0].ticket.localTicketId, 'preparing');
+    await host.changeKitchenStatus(localRows[0].ticket.localTicketId, 'preparing');
     assert.equal((await local.store.get({ businessId:'biz', outletId:'outlet' }, localRows[0].ticket.localTicketId))?.pendingCloudEvents?.length, 1);
 
     runtime.setOnline(true);
@@ -139,7 +139,7 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
     const host = createHost(firstFetch.fetcher);
     await host.start();
     const saved = await host.saveDraft({ order_type:'takeaway', lines:[{ item_id:'rice', quantity:1 }], local_kitchen_order:localOrder });
-    await local.coordinator.changeStatus(LOCAL, 'preparing');
+    await host.changeKitchenStatus(LOCAL, 'preparing');
     await host.syncNow();
     const rows = await local.store.list({ businessId:'biz', outletId:'outlet' });
     assert.equal(rows.length, 1);

@@ -143,6 +143,10 @@ export class LocalKitchenCoordinator {
     return (await this.store.get(this.scope, localTicketId)) ?? updated;
   }
 
+  async getRecord(localTicketId: string): Promise<LocalTicketRecord | null> {
+    return this.store.get(this.scope, localTicketId);
+  }
+
   async syncPending(): Promise<void> {
     for (const record of await this.store.list(this.scope)) await this.syncRecord(record);
   }

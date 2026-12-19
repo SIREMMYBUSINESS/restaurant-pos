@@ -2,7 +2,8 @@ import type { CloudKitchenStatusReconciler, LocalKitchenCoordinator } from './lo
 import type { CreateOrderPayload, IndexedDbOrderOutbox, OrderScope, OutboxOperation } from './order-outbox';
 import { OrderSyncCoordinator, type DraftSyncUpdate, type OrderSyncRuntime } from './order-sync';
 import { OrderKitchenReconciliationLifecycle, type AcceptedOrderTicketResolver } from './order-kitchen-lifecycle';
-import type { KitchenStatusEvent } from '../../src/local-kitchen-hub';
+import type { KitchenStatus, KitchenStatusEvent } from '../../src/local-kitchen-hub';
+import type { LocalTicketRecord } from './local-kitchen';
 
 export type PosOrderKitchenHostOptions = {
   outbox: IndexedDbOrderOutbox;
@@ -65,14 +66,8 @@ export class PosOrderKitchenHost {
       if (payload?.local_kitchen_order) {
         await this.options.localKitchen.createDraft(operation.operationId, payload.local_kitchen_order);
       }
-      if (operation.state === 'succeeded') {
-        const accepted = acceptedUpdate(operation);
-        if (accepted) {
-          try { await this.lifecycle.handleOrderSyncUpdate(accepted); }
-          catch (error) { this.options.onLifecycleError?.(error, operation.operationId); }
-        }
-      }
     }
+    await this.reconcileAcceptedOutboxOperations();
 
     // Best-effort LAN delivery does not gate cloud sync. The durable local
     // ticket and queued events remain available if the hub is unreachable.
@@ -115,6 +110,31 @@ export class PosOrderKitchenHost {
     if (!this.started) throw new Error('POS order/kitchen host is not started');
     await this.orderSync.syncNow();
     await this.waitForLifecycle();
+    await this.reconcileAcceptedOutboxOperations();
+    try { await this.lifecycle.resume(); }
+    catch (error) { this.options.onLifecycleError?.(error); }
+    await this.waitForLifecycle();
+  }
+
+  /** Apply a local KDS status transition and immediately replay it if cloud-linked. */
+  async changeKitchenStatus(localTicketId: string, status: KitchenStatus): Promise<LocalTicketRecord> {
+    if (!this.started) throw new Error('POS order/kitchen host must be started before changing kitchen status');
+    const updated = await this.options.localKitchen.changeStatus(localTicketId, status);
+    if (updated.ticket.cloudOrderId && updated.ticket.cloudTicketIds?.length) {
+      await this.options.localKitchen.syncCloudStatusEvents(localTicketId, this.options.cloudStatus);
+      return (await this.options.localKitchen.getRecord(localTicketId)) ?? updated;
+    }
+    return updated;
+  }
+
+  private async reconcileAcceptedOutboxOperations(): Promise<void> {
+    for (const operation of await this.options.outbox.list(this.options.scope)) {
+      if (operation.state !== 'succeeded') continue;
+      const accepted = acceptedUpdate(operation);
+      if (!accepted) continue;
+      try { await this.lifecycle.handleOrderSyncUpdate(accepted); }
+      catch (error) { this.options.onLifecycleError?.(error, operation.operationId); }
+    }
   }
 
   private async waitForLifecycle(): Promise<void> {
