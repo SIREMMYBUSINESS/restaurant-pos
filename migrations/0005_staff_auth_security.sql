@@ -89,3 +89,31 @@ BEGIN
     AND outlet_id = OLD.outlet_id
     AND revoked_at IS NULL;
 END;
+
+-- Session identity and credential digests are immutable; revocation is one-way.
+CREATE TRIGGER trg_auth_session_identity_immutable
+BEFORE UPDATE OF id, business_id, staff_user_id, outlet_id, device_id, token_hash, created_at, expires_at
+ON auth_sessions
+BEGIN
+  SELECT RAISE(ABORT, 'session identity, token digest and expiry are immutable');
+END;
+
+CREATE TRIGGER trg_auth_session_revocation_one_way
+BEFORE UPDATE OF revoked_at ON auth_sessions
+WHEN OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'session revocation cannot be reversed');
+END;
+
+CREATE TRIGGER trg_pos_device_identity_immutable
+BEFORE UPDATE OF id, business_id, outlet_id, staff_user_id, created_at ON pos_devices
+BEGIN
+  SELECT RAISE(ABORT, 'device identity and outlet binding are immutable');
+END;
+
+CREATE TRIGGER trg_pos_device_revocation_one_way
+BEFORE UPDATE OF revoked_at ON pos_devices
+WHEN OLD.revoked_at IS NOT NULL AND NEW.revoked_at IS NULL
+BEGIN
+  SELECT RAISE(ABORT, 'device revocation cannot be reversed');
+END;
