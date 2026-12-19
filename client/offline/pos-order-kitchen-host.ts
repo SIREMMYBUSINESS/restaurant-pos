@@ -147,10 +147,10 @@ function apiUrl(base: string, path: string): string {
   const root = new URL(base);
   if (root.username || root.password || root.search || root.hash ||
       (root.protocol !== 'https:' && !(root.protocol === 'http:' &&
-        ['localhost', '127.0.0.1', '[::1]'].includes(root.hostname)))) {
+        ['localhost', '127.0.0.1', '[::1]'].includes(root.hostname))))) {
     throw new TypeError('POS API URL must use HTTPS outside loopback and contain no credentials, query or fragment');
   }
-  return `${root.toString().replace(/\\/+$/, '')}${path}`;
+  return `${root.toString().replace(/\/+$/, '')}${path}`;
 }
 
 async function authorizedFetch(
