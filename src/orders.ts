@@ -31,7 +31,7 @@ function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 409 | 422 | 500, er
   return c.json({ error }, status);
 }
 function normalizeBody(body: OrderBody) {
-  if (!body || typeof body !== 'object' || !/^[0-9a-f-]{36}$/i.test(body.operation_id ?? '')) {
+  if (!body || typeof body !== 'object' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.operation_id ?? '')) {
     throw new TypeError('operation_id must be a UUID');
   }
   if (!['dine_in', 'takeaway', 'delivery'].includes(body.order_type ?? '')) {
@@ -92,6 +92,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
       notes: body.notes, lines: body.lines,
     }));
     const db = c.env.DB;
+    if (!p.deviceId) return fail(c, 403, 'a registered device session is required for order sync');
     const existing = await db.prepare(`SELECT outlet_id, payload_hash, state, result_json
       FROM sync_operations WHERE business_id=? AND device_id=? AND operation_id=?`)
       .bind(p.businessId, p.deviceId, body.operation_id).first<{
@@ -104,8 +105,6 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
       }
       return c.json({ ...JSON.parse(existing.result_json), replayed: true });
     }
-    if (!p.deviceId) return fail(c, 403, 'a registered device session is required for order sync');
-
     const outlet = await db.prepare(`SELECT o.currency,o.currency_decimals,o.tax_mode,o.default_tax_rate_bps,
         o.tax_name,o.service_charge_bps,o.service_charge_taxable,b.country_code,b.market_pack_version,
         o.tax_registration_number
@@ -151,13 +150,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
     const prepared = body.lines.map((line) => {
       const item = items.get(line.item_id)!;
       const selected = line.modifiers.map((id) => modifiers.get(id)!);
-      const groupCounts = new Map<string, number>();
-      for (const option of selected) {
-        const association = itemRows.results?.length ? true : false;
-        if (!association) return null;
-        groupCounts.set(option.group_id, (groupCounts.get(option.group_id) ?? 0) + 1);
-      }
-      const rate = item.tax_rate_override_bps ?? item.tax_rate_bps ?? outlet.default_tax_rate_bps;
+      const rate = item.tax_rate_override_bps ?? (item.tax_rate_bps > 0 ? item.tax_rate_bps : outlet.default_tax_rate_bps);
       const unitPrice = item.price_minor;
       const modifierUnit = selected.reduce((sum, option) => sum + option.price_delta_minor, 0);
       const lineGross = (unitPrice + modifierUnit) * line.quantity;
@@ -193,7 +186,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
         lines: prepared.map((line) => ({
           amountMinor: line!.lineGross,
           rateBps: line!.rate,
-          taxName: line!.item.tax_name || outlet.tax_name,
+          taxName: line!.item.tax_name === 'Tax' ? outlet.tax_name : line!.item.tax_name,
         })),
         taxMode: outlet.tax_mode,
         serviceChargeBps: outlet.service_charge_bps,
@@ -238,7 +231,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`)
         .bind(lineId, p.businessId, orderId, line!.item.id, line!.item.name, line!.item.sku,
           line!.quantity, line!.unitPrice, line!.rate, line!.lineGross, line!.item.preparation_station,
-          line!.notes, line!.item.tax_name || outlet.tax_name));
+          line!.notes, line!.item.tax_name === 'Tax' ? outlet.tax_name : line!.item.tax_name));
       for (const option of line!.selected) {
         statements.push(db.prepare(`INSERT INTO order_line_modifiers
           (id,business_id,order_line_id,option_id,option_name_snapshot,price_delta_minor)
