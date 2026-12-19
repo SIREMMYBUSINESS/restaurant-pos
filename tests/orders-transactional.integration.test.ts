@@ -224,6 +224,8 @@ describe('transactional order creation against migrated SQLite schema', () => {
     assert.equal(result.tax_minor, 143);
     assert.equal(result.total_minor, 1100);
     const tax = f.db.raw.prepare('SELECT taxable_net_minor,tax_minor,rate_bps FROM order_taxes').get() as { taxable_net_minor: number; tax_minor: number; rate_bps: number };
-    assert.deepEqual(tax, { taxable_net_minor: 957, tax_minor: 143, rate_bps: 1500 });
+    assert.equal(tax.taxable_net_minor, 957);
+    assert.equal(tax.tax_minor, 143);
+    assert.equal(tax.rate_bps, 1500);
   });
 });
