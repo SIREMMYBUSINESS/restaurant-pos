@@ -207,6 +207,13 @@ export class SqliteLocalKitchenRepository implements LocalKitchenRepository {
     });
   }
 
+  async listEvents(scope: HubScope, localTicketId: string, afterVersion: number): Promise<KitchenStatusEvent[]> {
+    const rows = this.db.prepare(`SELECT event_id,local_ticket_id,expected_version,status,device_id,created_at
+      FROM local_kitchen_events WHERE business_id=? AND outlet_id=? AND local_ticket_id=? AND expected_version>?
+      ORDER BY expected_version ASC,event_id ASC`).all(scope.businessId, scope.outletId, localTicketId, afterVersion) as EventRow[];
+    return rows.map((row) => parseEvent(row)!);
+  }
+
   async listTickets(scope: HubScope): Promise<LocalKitchenTicket[]> {
     const rows = this.db.prepare(`
       SELECT ticket_json FROM local_kitchen_tickets
