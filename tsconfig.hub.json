@@ -5,13 +5,18 @@
     "moduleResolution": "Bundler",
     "strict": true,
     "noEmit": true,
-    "lib": ["ES2022"],
-    "types": ["node"],
+    "lib": [
+      "ES2022"
+    ],
+    "types": [
+      "node"
+    ],
     "skipLibCheck": true
   },
   "include": [
     "hub/**/*.ts",
     "src/local-kitchen-hub.ts",
-    "tests/local-kitchen-sqlite.test.ts"
+    "tests/local-kitchen-sqlite.test.ts",
+    "tests/local-hub-pairing.test.ts"
   ]
 }
