@@ -101,11 +101,12 @@ describe('cloud KDS reconciliation client', () => {
     const store = new IndexedDbLocalKitchenStore(`cloud-kds-failure-${crypto.randomUUID()}`);
     await store.open();
     const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
+    let lanOnline = true;
     const transport: LocalKitchenTransport = {
       async publish(input) { return (await hub.publish({
         businessId: 'biz-1', outletId: 'outlet-1', deviceId: 'waiter-device', role: 'waiter',
       }, input)).ticket; },
-      async transition(event) { return (await hub.transition({
+      async transition(event) { if (!lanOnline) throw new Error('LAN unavailable'); return (await hub.transition({
         businessId: 'biz-1', outletId: 'outlet-1', deviceId: 'kitchen-device', role: 'kitchen',
       }, event)).ticket; },
       async list() { return []; },
@@ -124,6 +125,7 @@ describe('cloud KDS reconciliation client', () => {
       localTicketId: LOCAL_TICKET, orderOperationId: OPERATION,
       cloudOrderId: 'cloud-order-1', cloudTicketIds: ['cloud-ticket-1'],
     });
+    lanOnline = false;
     await coordinator.changeStatus(LOCAL_TICKET, 'preparing');
     await assert.rejects(() => coordinator.syncCloudStatusEvents(LOCAL_TICKET, {
       async reconcile() { throw new Error('cloud unavailable'); },
