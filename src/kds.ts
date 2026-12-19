@@ -226,7 +226,7 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
       WHERE business_id=? AND outlet_id=? AND local_ticket_id=? AND order_operation_id=?`)
       .bind(p.businessId, p.outletId, body.local_ticket_id, body.order_operation_id)
       .first<{ count: number }>();
-    if (Number(priorEvents?.count ?? 0) !== body.expected_version - 1) {
+    if (Number(priorEvents?.count ?? 0) !== (body.expected_version ?? 0) - 1) {
       return fail(c, 409, 'local KDS event version is out of sequence; refresh local kitchen state');
     }
 
