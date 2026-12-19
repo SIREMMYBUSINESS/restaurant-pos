@@ -1,3 +1,4 @@
+import 'fake-indexeddb/auto';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
@@ -6,6 +7,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, it } from 'node:test';
 import { Hono } from 'hono';
 import { registerOrderRoutes } from '../src/orders';
+import { IndexedDbOrderOutbox, type OrderScope } from '../client/offline/order-outbox';
+import { OrderSyncCoordinator, type OrderSyncRuntime } from '../client/offline/order-sync';
 import type { AuthEnv } from '../src/auth';
 
 // Run the real D1 SQL migrations against Node's SQLite engine, then expose the
@@ -228,4 +231,96 @@ describe('transactional order creation against migrated SQLite schema', () => {
     assert.equal(tax.tax_minor, 143);
     assert.equal(tax.rate_bps, 1500);
   });
+
+  it('keeps an offline draft out of sales and KDS, then replays once and records collected cash after reconnect', async () => {
+    const f = fixture();
+    const scope: OrderScope = { businessId: 'biz-1', outletId: 'outlet-1', deviceId: 'device-1' };
+    const outbox = new IndexedDbOrderOutbox(`offline-e2e-${crypto.randomUUID()}`);
+    let online = false;
+    let fakeNow = 10_000;
+    const onlineListeners = new Set<() => void>();
+    const offlineListeners = new Set<() => void>();
+    const runtime: OrderSyncRuntime = {
+      isOnline: () => online,
+      onOnline: (callback) => { onlineListeners.add(callback); return () => onlineListeners.delete(callback); },
+      onOffline: (callback) => { offlineListeners.add(callback); return () => offlineListeners.delete(callback); },
+      setTimer: (callback, delayMs) => setTimeout(callback, delayMs),
+      clearTimer: (timer) => clearTimeout(timer),
+    };
+    let orderRequests = 0;
+    let loseFirstOrderResponse = true;
+    const coordinator = new OrderSyncCoordinator({
+      outbox, scope, apiBaseUrl: 'https://pos.test',
+      getAccessToken: () => TOKEN,
+      now: () => fakeNow,
+      runtime,
+      fetcher: async (input, init) => {
+        const url = new URL(String(input));
+        const response = await f.app.request(url.pathname, init, f.env);
+        if (url.pathname === '/orders') {
+          orderRequests++;
+          if (loseFirstOrderResponse) {
+            loseFirstOrderResponse = false;
+            throw new Error('simulated connection loss after server commit');
+          }
+        }
+        return response;
+      },
+    });
+    await coordinator.start();
+    const draft = await coordinator.saveDraft({
+      order_type: 'takeaway',
+      lines: [
+        { item_id: 'item-kitchen', quantity: 1, modifiers: ['option-1'] },
+        { item_id: 'item-bar', quantity: 2 },
+      ],
+      cash_payment: {
+        amount_minor: 2200,
+        collected: true,
+        idempotency_key: '8d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e',
+      },
+    });
+    assert.equal(draft.state, 'pending');
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 0);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 0);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM payments').get()?.n), 0);
+
+    online = true;
+    for (const listener of onlineListeners) listener();
+    for (let attempt = 0; attempt < 100 && orderRequests === 0; attempt++) {
+      await new Promise((resolve) => setTimeout(resolve, 2));
+    }
+    assert.equal(orderRequests, 1);
+    let queued = (await outbox.list(scope))[0];
+    assert.equal(queued.state, 'pending');
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 2);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM payments').get()?.n), 0);
+
+    // Retry at the persisted due time: the same operation ID replays the
+    // accepted order, so the server must not create a second order or tickets.
+    fakeNow = queued.nextAttemptAt;
+    await coordinator.syncNow();
+    queued = (await outbox.list(scope))[0];
+    assert.equal(queued.state, 'succeeded');
+    assert.equal(orderRequests, 2);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 2);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM payments WHERE status=\'recorded\' AND method=\'cash\'').get()?.n), 1);
+    assert.equal((f.db.raw.prepare('SELECT status FROM orders WHERE id=(SELECT id FROM orders LIMIT 1)').get() as {status:string}).status, 'paid');
+
+    const replay = await f.app.request('/orders/' +
+      (f.db.raw.prepare('SELECT id FROM orders LIMIT 1').get() as {id:string}).id +
+      '/payments/cash', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ amount_minor: 2200, cash_collected: true,
+          idempotency_key: '8d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e' }),
+      }, f.env);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json() as { replayed: boolean }).replayed, true);
+    coordinator.stop();
+    outbox.close();
+  });
+
 });

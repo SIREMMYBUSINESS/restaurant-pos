@@ -26,6 +26,6 @@ Every completion/failure update requires the current lease token. A worker that 
 - Blocked operations remain persisted. `unblock` is an explicit operator/client action and does not change the operation ID or payload.
 - Successful operations remain in the local store with the server result so callers can reconcile UI state.
 
-## Deliberate scope boundary
+## Client integration and sale boundary
 
 The outbox is now consumed by `client/offline/order-sync-client.ts`, which supplies an authenticated sender and foreground retry/reconnect scheduler. It still does not add a POS screen/PWA, service worker/background sync, automatic auth refresh, conflict-resolution UI, KDS live delivery, or hosted database/deployment changes. Offline capture remains hard-disabled; see `docs/offline-order-sync-client.md` for the release gate and client contract.
