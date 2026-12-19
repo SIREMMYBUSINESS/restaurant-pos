@@ -67,11 +67,12 @@ describe('cloud KDS reconciliation client', () => {
         return ticket;
       },
     };
+    let idIndex = 0;
+    const ids = [LOCAL_TICKET, EVENT];
     const coordinator = new LocalKitchenCoordinator(
       { businessId: 'biz-1', outletId: 'outlet-1' }, 'waiter-device', store, transport,
-      () => 100, () => [LOCAL_TICKET, EVENT][Math.floor(Math.random() * 2)],
+      () => 100, () => ids[idIndex++],
     );
-    // Deterministic IDs avoid relying on a random local operation.
     const draft = await coordinator.createDraft(OPERATION, order);
     assert.equal(draft.delivery, 'pending_delivery');
     reachable = true;
