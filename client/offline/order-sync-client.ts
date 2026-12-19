@@ -29,6 +29,8 @@ export type OrderSyncClientOptions = {
   getAccessToken: () => string | null | Promise<string | null>;
   isOnline?: () => boolean;
   fetcher?: typeof fetch;
+  now?: () => number;
+  random?: () => number;
 };
 
 function parseErrorMessage(body: unknown, fallback: string): string {
@@ -42,10 +44,14 @@ function parseErrorMessage(body: unknown, fallback: string): string {
 export class OrderSyncClient {
   private readonly isOnline: () => boolean;
   private readonly fetcher: typeof fetch;
+  private readonly now: () => number;
+  private readonly random: () => number;
 
   constructor(private readonly options: OrderSyncClientOptions) {
     this.isOnline = options.isOnline ?? (() => navigator.onLine);
     this.fetcher = options.fetcher ?? fetch;
+    this.now = options.now ?? Date.now;
+    this.random = options.random ?? Math.random;
   }
 
   async open(): Promise<void> {
@@ -59,7 +65,7 @@ export class OrderSyncClient {
       throw new OfflineSalesDisabledError();
     }
 
-    const operation = await this.options.outbox.enqueue(this.options.scope, payload);
+    const operation = await this.options.outbox.enqueue(this.options.scope, payload, this.now());
     await this.drainAvailable(1);
     const latest = (await this.options.outbox.list(this.options.scope))
       .find((row) => row.operationId === operation.operationId);
@@ -95,14 +101,14 @@ export class OrderSyncClient {
   async drainOne(): Promise<OutboxOperation | null> {
     if (!this.isOnline()) return null;
     const leaseToken = crypto.randomUUID();
-    const operation = await this.options.outbox.claimNext(this.options.scope, leaseToken);
+    const operation = await this.options.outbox.claimNext(this.options.scope, leaseToken, this.now());
     if (!operation) return null;
 
     try {
       const token = await this.options.getAccessToken();
       if (!token) {
         const failure: SyncFailure = { status: 401, message: 'staff session is unavailable; sign in again' };
-        await this.options.outbox.recordFailure(this.options.scope, operation.operationId, leaseToken, failure);
+        await this.options.outbox.recordFailure(this.options.scope, operation.operationId, leaseToken, failure, this.now(), this.random);
         return (await this.findOperation(operation.operationId)) ?? operation;
       }
 
@@ -118,7 +124,7 @@ export class OrderSyncClient {
       if (response.ok) {
         const result: unknown = await response.json();
         await this.options.outbox.markSucceeded(
-          this.options.scope, operation.operationId, leaseToken, result,
+          this.options.scope, operation.operationId, leaseToken, result, this.now(),
         );
       } else {
         const responseBody: unknown = await response.json().catch(() => null);
@@ -128,7 +134,7 @@ export class OrderSyncClient {
           retryAfter: response.headers.get('Retry-After'),
         };
         await this.options.outbox.recordFailure(
-          this.options.scope, operation.operationId, leaseToken, failure,
+          this.options.scope, operation.operationId, leaseToken, failure, this.now(), this.random,
         );
       }
     } catch (error) {
