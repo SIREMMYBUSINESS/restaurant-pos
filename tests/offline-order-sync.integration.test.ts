@@ -119,7 +119,7 @@ describe('offline order client integration against the real order route and SQLi
     let online = false;
     const client = new OrderSyncClient({
       outbox: makeOutbox(), scope, endpoint: '/orders', getAccessToken: () => TOKEN,
-      isOnline: () => online,
+      isOnline: () => online, now: () => 1_000, random: () => 0,
       fetcher: (async () => { throw new Error('must not send while offline'); }) as typeof fetch,
     });
     await client.open();
