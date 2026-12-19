@@ -9,6 +9,9 @@ export type CreateOrderPayload = {
   dining_table_id?: string | null;
   notes?: string | null;
   lines: Array<{ item_id: string; quantity: number; modifiers?: string[]; notes?: string | null }>;
+  // Optional cash tender is recorded only after the server accepts the order.
+  // The caller must set collected=true only after physically receiving cash.
+  cash_payment?: { amount_minor: number; collected: true; idempotency_key: string };
 };
 
 export type OutboxState = 'pending' | 'leased' | 'blocked' | 'succeeded';
@@ -165,6 +168,11 @@ export class IndexedDbOrderOutbox {
     }
     if (!payload || !Array.isArray(payload.lines) || payload.lines.length < 1 || payload.lines.length > 100) {
       throw new TypeError('order payload is invalid');
+    }
+    if (payload.cash_payment && (payload.cash_payment.collected !== true ||
+        !Number.isSafeInteger(payload.cash_payment.amount_minor) || payload.cash_payment.amount_minor < 1 ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(payload.cash_payment.idempotency_key))) {
+      throw new TypeError('cash payment must be a collected, positive minor-unit amount with a UUID idempotency key');
     }
     const payloadJson = JSON.stringify(cloneJson(payload));
     if (new TextEncoder().encode(payloadJson).byteLength > MAX_PAYLOAD_BYTES) {

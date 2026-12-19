@@ -26,6 +26,12 @@ Every completion/failure update requires the current lease token. A worker that 
 - Blocked operations remain persisted. `unblock` is an explicit operator/client action and does not change the operation ID or payload.
 - Successful operations remain in the local store with the server result so callers can reconcile UI state.
 
-## Deliberate scope boundary
+## Client integration and sale boundary
 
-This PR supplies the durable browser storage and lease/retry policy only. It does not add a POS screen/PWA, background sync registration, a network sender or scheduler, automatic auth refresh, conflict-resolution UI, KDS live delivery, or hosted database/deployment changes. A later client integration must call this module from the actual POS workflow and explicitly handle blocked records.
+`client/offline/order-sync.ts` connects the outbox to `POST /orders` and the cash-payment endpoint. It starts an online/offline listener, drains due operations when connectivity returns, and schedules the next retry using the persisted `nextAttemptAt`. Credentials are obtained at send time and are never written to IndexedDB. HTTP 401 blocks for re-authentication; conflict and permanent validation errors remain visible as blocked drafts.
+
+An offline order is a **draft**, not a sale: it is not charged, has no server order ID, and creates no KDS ticket until the server accepts it. The sender reuses the persisted operation ID and payload. The server's transactional order endpoint creates the order and station-grouped KDS tickets together; a lost response therefore replays the same result without duplicate tickets. `OFFLINE_SALES_ENABLED` remains `false`; this integration supports draft capture and later synchronization, not an offline sale.
+
+A draft may carry a cash tender intent only when staff confirm that cash was physically collected. After the order is accepted, the sender posts the tender with a separate stable idempotency key. Cash is recorded as paid only after the server confirms `status=recorded`; the payment and order-status update are server-side and idempotent. Cash is the only verified tender in this phase. Mobile-money and card payments are not marked successful and require a future provider settlement integration.
+
+This is a browser-side integration library, not a finished visual POS/PWA. It does not provide a cashier screen, automatic token refresh, conflict-resolution UI, push KDS delivery, hosted database migration, or deployment. The application must display `pending_sync`, `syncing`, `blocked` and `accepted` states and keep the offline-sales feature flag disabled until the complete client UX is verified.

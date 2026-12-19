@@ -27,7 +27,7 @@ async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
   return [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
-function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 409 | 422 | 500, error: string) {
+function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 404 | 409 | 422 | 500, error: string) {
   return c.json({ error }, status);
 }
 function normalizeBody(body: OrderBody) {
@@ -297,4 +297,87 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
       return fail(c, 409, 'order operation conflicted; retry with the same operation_id and payload');
     }
   });
+
+  // Cash is the only tender treated as verified in this release. The cashier
+  // explicitly confirms physical receipt; the server records it only against
+  // an already accepted order and protects retries with a stable idempotency key.
+  app.post('/orders/:orderId/payments/cash', async (c) => {
+    const p = c.get('principal');
+    const orderId = c.req.param('orderId');
+    if (!orderId || orderId.length > 128) return fail(c, 400, 'order id is invalid');
+    const body = await c.req.json<{ amount_minor?: number; idempotency_key?: string; cash_collected?: boolean }>()
+      .catch((): { amount_minor?: number; idempotency_key?: string; cash_collected?: boolean } => ({}));
+    if (!body || typeof body !== 'object' || body.cash_collected !== true || !Number.isSafeInteger(body.amount_minor) ||
+        (body.amount_minor as number) < 1 || (body.amount_minor as number) > Number.MAX_SAFE_INTEGER ||
+        !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.idempotency_key ?? '')) {
+      return fail(c, 400, 'cash_collected, a positive amount_minor and UUID idempotency_key are required');
+    }
+    const db = c.env.DB;
+    const key = body.idempotency_key!.toLowerCase();
+    const existing = await db.prepare(`SELECT id,order_id,amount_minor,method,status
+      FROM payments WHERE business_id=? AND idempotency_key=?`)
+      .bind(p.businessId, key).first<{ id: string; order_id: string; amount_minor: number; method: string; status: string }>();
+    if (existing) {
+      if (existing.order_id !== orderId || existing.amount_minor !== body.amount_minor ||
+          existing.method !== 'cash' || existing.status !== 'recorded') {
+        return fail(c, 409, 'cash payment idempotency key conflicts with an existing payment');
+      }
+      const current = await db.prepare('SELECT status FROM orders WHERE business_id=? AND outlet_id=? AND id=?')
+        .bind(p.businessId, p.outletId, orderId).first<{ status: string }>();
+      return c.json({ payment_id: existing.id, order_id: orderId, amount_minor: existing.amount_minor,
+        method: 'cash', status: 'recorded', order_status: current?.status ?? 'unknown', replayed: true });
+    }
+    const order = await db.prepare(`SELECT id,total_minor,currency,status FROM orders
+      WHERE business_id=? AND outlet_id=? AND id=?`)
+      .bind(p.businessId, p.outletId, orderId)
+      .first<{ id: string; total_minor: number; currency: string; status: string }>();
+    if (!order) return fail(c, 404, 'accepted order not found');
+    if (order.status !== 'submitted' && order.status !== 'partially_paid') {
+      return fail(c, 409, 'order is not accepting additional payment');
+    }
+    const paid = await db.prepare(`SELECT COALESCE(SUM(amount_minor),0) AS amount
+      FROM payments WHERE business_id=? AND order_id=? AND status='recorded'`)
+      .bind(p.businessId, orderId).first<{ amount: number }>();
+    if ((paid?.amount ?? 0) + (body.amount_minor as number) > order.total_minor) {
+      return fail(c, 422, 'cash payment exceeds the outstanding order balance');
+    }
+    const paymentId = crypto.randomUUID();
+    const now = new Date().toISOString();
+    try {
+      await db.batch([
+        db.prepare(`INSERT INTO payments
+          (id,business_id,order_id,amount_minor,currency,method,status,provider,idempotency_key,received_by)
+          VALUES (?,?,?,?,?,'cash','recorded','manual-cash',?,?)`)
+          .bind(paymentId, p.businessId, orderId, body.amount_minor, order.currency, key, p.staffUserId),
+        db.prepare(`UPDATE orders SET status=CASE WHEN
+            (SELECT COALESCE(SUM(amount_minor),0) FROM payments
+              WHERE business_id=? AND order_id=? AND status='recorded') >= total_minor
+          THEN 'paid' ELSE 'partially_paid' END, updated_at=?
+          WHERE business_id=? AND outlet_id=? AND id=? AND status IN ('submitted','partially_paid')`)
+          .bind(p.businessId, orderId, now, p.businessId, p.outletId, orderId),
+        db.prepare(`INSERT INTO audit_events
+          (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
+          VALUES (?,?,?,?,?,?,?,?)`)
+          .bind(crypto.randomUUID(), p.businessId, p.outletId, p.staffUserId, 'payment.cash_recorded',
+            'payment', paymentId, JSON.stringify({ order_id: orderId, amount_minor: body.amount_minor, idempotency_key: key })),
+      ]);
+      const updated = await db.prepare('SELECT status FROM orders WHERE business_id=? AND outlet_id=? AND id=?')
+        .bind(p.businessId, p.outletId, orderId).first<{ status: string }>();
+      return c.json({ payment_id: paymentId, order_id: orderId, amount_minor: body.amount_minor,
+        method: 'cash', status: 'recorded', order_status: updated?.status ?? 'unknown', replayed: false }, 201);
+    } catch {
+      const winner = await db.prepare(`SELECT id,order_id,amount_minor,method,status
+        FROM payments WHERE business_id=? AND idempotency_key=?`)
+        .bind(p.businessId, key).first<{ id: string; order_id: string; amount_minor: number; method: string; status: string }>();
+      if (winner?.order_id === orderId && winner.amount_minor === body.amount_minor &&
+          winner.method === 'cash' && winner.status === 'recorded') {
+        const current = await db.prepare('SELECT status FROM orders WHERE business_id=? AND outlet_id=? AND id=?')
+          .bind(p.businessId, p.outletId, orderId).first<{ status: string }>();
+        return c.json({ payment_id: winner.id, order_id: orderId, amount_minor: winner.amount_minor,
+          method: 'cash', status: 'recorded', order_status: current?.status ?? 'unknown', replayed: true });
+      }
+      return fail(c, 409, 'cash payment conflicted; retry with the same idempotency_key');
+    }
+  });
+
 }

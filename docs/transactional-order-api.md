@@ -38,6 +38,16 @@ Dine-in orders must include an outlet-owned active `dining_table_id`. Other orde
 - A retry cannot create a second order or second set of tickets.
 - This endpoint does not accept payment details. In particular, an offline mobile-money reference is not proof of settlement and is never recorded as a successful payment here.
 
-## Current scope and safeguards
+## Cash payment endpoint
 
-This is the server-side order-write foundation. The repository now also contains an isolated browser IndexedDB outbox library with stable operation IDs, leases and retry classification, but it is not yet connected to a POS screen, network sender or scheduler. KDS read/state endpoints are implemented separately; live event delivery, cursor recovery client integration, payment capture and hosted D1 migration remain out of scope. Migration files remain local repository changes until separately reviewed and explicitly applied to a hosted environment.
+### `POST /orders/:orderId/payments/cash`
+
+Requires the same authenticated, outlet-scoped staff session. The request must explicitly confirm `cash_collected: true`, provide a positive integer `amount_minor`, and include a stable UUID `idempotency_key`. The server accepts cash only for an already accepted order, prevents overpayment, writes a `recorded` cash payment, updates the order to `partially_paid` or `paid`, and audits the event in one database batch. Replaying the same key and amount returns the original payment; reusing the key for different facts conflicts.
+
+Cash is the only tender treated as verified in this phase, based on the cashier's explicit confirmation of physical receipt. Mobile-money and card tenders are not recorded as successful; provider-backed settlement verification is not implemented.
+
+## Offline client behavior
+
+`client/offline/order-sync.ts` connects the IndexedDB outbox to the order and cash endpoints. It saves drafts locally, sends only while online, listens for reconnection, and schedules retries. It never stores bearer tokens. An order remains a local draft and is not a sale or KDS ticket until `POST /orders` returns an accepted order. Server order creation and KDS ticket creation are atomic. A cash intent is sent only after order acceptance and is recorded with its own idempotency key; a lost response safely retries both operations.
+
+`OFFLINE_SALES_ENABLED` remains `false`: offline sales are not permitted. This repository still lacks a complete visual POS/PWA screen and user-facing conflict/auth recovery UI. KDS read/state APIs are implemented, while live event delivery and hosted D1 migration remain out of scope. Migration files remain local repository changes until separately reviewed and explicitly applied to a hosted environment.
