@@ -250,6 +250,14 @@ export class HubPairingService {
     if (actor.role !== 'owner' && actor.role !== 'manager') throw new Error('role_forbidden');
     const nowIso = new Date(this.now()).toISOString();
     this.transaction(() => {
+      const target = this.db.prepare(`
+        SELECT role FROM local_hub_devices
+        WHERE device_id=? AND business_id=? AND outlet_id=? AND revoked_at IS NULL
+      `).get(deviceId, actor.businessId, actor.outletId) as { role: PairingRole } | undefined;
+      if (!target) throw new Error('device_not_found');
+      if (actor.role === 'manager' && (target.role === 'owner' || target.role === 'manager')) {
+        throw new Error('role_forbidden');
+      }
       const result = this.db.prepare(`
         UPDATE local_hub_devices SET revoked_at=?
         WHERE device_id=? AND business_id=? AND outlet_id=? AND revoked_at IS NULL
