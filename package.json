@@ -5,8 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "typecheck": "tsc --noEmit",
-    "test": "tsx --test tests/*.test.ts"
+    "typecheck": "tsc --noEmit && npm run typecheck:client",
+    "test": "tsx --test tests/*.test.ts",
+    "typecheck:client": "tsc -p tsconfig.client.json --noEmit"
   },
   "dependencies": {
     "hono": "^4.7.2"
@@ -15,6 +16,7 @@
     "@cloudflare/workers-types": "^4.20250321.0",
     "tsx": "^4.20.6",
     "typescript": "^5.8.2",
-    "wrangler": "^4.7.2"
+    "wrangler": "^4.7.2",
+    "fake-indexeddb": "^6.2.4"
   }
 }
