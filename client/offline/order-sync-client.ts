@@ -145,7 +145,7 @@ export class OrderSyncClient {
         message: error instanceof Error ? error.message : 'network request failed',
       };
       await this.options.outbox.recordFailure(
-        this.options.scope, operation.operationId, leaseToken, failure,
+        this.options.scope, operation.operationId, leaseToken, failure, this.now(), this.random,
       );
     }
     return (await this.findOperation(operation.operationId)) ?? operation;
