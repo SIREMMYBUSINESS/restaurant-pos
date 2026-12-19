@@ -161,6 +161,15 @@ export function createLocalKitchenHttpServer(
         send(response, result.replayed ? 200 : 201, result, options.allowOrigin);
         return;
       }
+      const eventsMatch = /^\\/v1\\/kitchen\\/tickets\\/([^/]+)\\/events$/.exec(url.pathname);
+      if (request.method === 'GET' && eventsMatch) {
+        const raw = url.searchParams.get('after_version') ?? '0';
+        if (!/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
+          send(response, 400, { error: 'kitchen event cursor is invalid' }, options.allowOrigin); return;
+        }
+        const events = await service.events(identity, decodeURIComponent(eventsMatch[1]), Number(raw));
+        send(response, 200, { events }, options.allowOrigin); return;
+      }
       const statusMatch = /^\/v1\/kitchen\/tickets\/([^/]+)\/status$/.exec(url.pathname);
       if (request.method === 'POST' && statusMatch) {
         const body = await readJson(request, maxBodyBytes);
