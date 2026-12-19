@@ -4,7 +4,7 @@ import { loginPosStaff, type PosStaffSession } from './pos-session';
 import { IndexedDbOrderOutbox } from './offline/order-outbox';
 import { FetchLocalKitchenTransport, IndexedDbLocalKitchenStore, LocalKitchenCoordinator } from './offline/local-kitchen';
 import { PosOrderKitchenHost, createCloudKdsStatusReconciler, createCloudKdsTicketResolver } from './offline/pos-order-kitchen-host';
-import type { LocalKitchenOrder } from '../src/local-kitchen-hub';
+import type { KitchenStatus, LocalKitchenOrder } from '../src/local-kitchen-hub';
 
 const css = `
 :root{font-family:system-ui,sans-serif;color:#172554;background:#f8fafc}*{box-sizing:border-box}
@@ -135,7 +135,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             const card=doc.createElement('article');card.className='pos-card';
             const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
             for(const line of ticket.order.lines){const p=doc.createElement('p');p.textContent=line.quantity+' × '+line.name;card.append(p);}
-            const next=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
+            const next:KitchenStatus|null=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
             if(next){
               const action=doc.createElement('button');action.textContent=next==='preparing'?'Start preparing':next==='ready'?'Mark ready':'Mark served';
               action.addEventListener('click',async()=>{
