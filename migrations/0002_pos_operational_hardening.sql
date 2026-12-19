@@ -352,3 +352,48 @@ WHEN EXISTS (
 BEGIN
   SELECT RAISE(ABORT, 'order lines cannot change after recorded payment');
 END;
+
+-- Enforce arithmetic consistency on persisted order totals.
+CREATE TRIGGER trg_order_total_consistency_insert
+BEFORE INSERT ON orders
+BEGIN
+  SELECT CASE WHEN NEW.total_minor <> NEW.subtotal_minor + NEW.tax_minor - NEW.discount_minor
+    THEN RAISE(ABORT, 'order total must equal subtotal plus tax less discount') END;
+END;
+CREATE TRIGGER trg_order_total_consistency_update
+BEFORE UPDATE OF subtotal_minor, tax_minor, discount_minor, total_minor ON orders
+BEGIN
+  SELECT CASE WHEN NEW.total_minor <> NEW.subtotal_minor + NEW.tax_minor - NEW.discount_minor
+    THEN RAISE(ABORT, 'order total must equal subtotal plus tax less discount') END;
+END;
+
+CREATE TRIGGER trg_paid_order_modifier_insert_guard
+BEFORE INSERT ON order_line_modifiers
+WHEN EXISTS (
+  SELECT 1 FROM order_lines l
+  JOIN payments p ON p.business_id = l.business_id AND p.order_id = l.order_id
+  WHERE l.business_id = NEW.business_id AND l.id = NEW.order_line_id AND p.status = 'recorded'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'order modifiers cannot change after recorded payment');
+END;
+CREATE TRIGGER trg_paid_order_modifier_update_guard
+BEFORE UPDATE ON order_line_modifiers
+WHEN EXISTS (
+  SELECT 1 FROM order_lines l
+  JOIN payments p ON p.business_id = l.business_id AND p.order_id = l.order_id
+  WHERE l.business_id = OLD.business_id AND l.id = OLD.order_line_id AND p.status = 'recorded'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'order modifiers cannot change after recorded payment');
+END;
+CREATE TRIGGER trg_paid_order_modifier_delete_guard
+BEFORE DELETE ON order_line_modifiers
+WHEN EXISTS (
+  SELECT 1 FROM order_lines l
+  JOIN payments p ON p.business_id = l.business_id AND p.order_id = l.order_id
+  WHERE l.business_id = OLD.business_id AND l.id = OLD.order_line_id AND p.status = 'recorded'
+)
+BEGIN
+  SELECT RAISE(ABORT, 'order modifiers cannot change after recorded payment');
+END;
