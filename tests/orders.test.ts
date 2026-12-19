@@ -1,0 +1,49 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { Hono } from 'hono';
+import { registerOrderRoutes } from '../src/orders';
+import type { AuthEnv } from '../src/auth';
+
+function appWithPrincipal(role: 'owner' | 'manager' | 'cashier' | 'waiter' | 'kitchen' | null) {
+  const db = {
+    prepare() {
+      return {
+        bind() {
+          return {
+            async first() {
+              if (!role) return null;
+              return {
+                session_id: 'session-1', business_id: 'business-1', staff_user_id: 'staff-1',
+                outlet_id: 'outlet-1', device_id: 'device-1', role, display_name: 'Staff',
+              };
+            },
+            async run() { return { success: true, meta: { changes: 0 } }; },
+            async all() { return { results: [] }; },
+          };
+        },
+      };
+    },
+    async batch() { return []; },
+  };
+  const app = new Hono<AuthEnv>();
+  app.use('*', async (c, next) => { c.env = { DB: db as unknown as D1Database }; await next(); });
+  registerOrderRoutes(app);
+  return app;
+}
+
+describe('transactional order API authorization', () => {
+  it('rejects requests without a valid staff session', async () => {
+    const response = await appWithPrincipal(null).request('/orders', {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
+    });
+    assert.equal(response.status, 401);
+  });
+
+  it('does not allow kitchen staff to create orders', async () => {
+    const response = await appWithPrincipal('kitchen').request('/orders', {
+      method: 'POST', headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    assert.equal(response.status, 403);
+  });
+});
