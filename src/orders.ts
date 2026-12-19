@@ -27,7 +27,7 @@ async function sha256(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(value));
   return [...new Uint8Array(digest)].map((v) => v.toString(16).padStart(2, '0')).join('');
 }
-function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 409 | 422 | 500, error: string) {
+function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 404 | 409 | 422 | 500, error: string) {
   return c.json({ error }, status);
 }
 function normalizeBody(body: OrderBody) {
@@ -357,7 +357,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
           .bind(p.businessId, orderId, now, p.businessId, p.outletId, orderId),
         db.prepare(`INSERT INTO audit_events
           (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
-          VALUES (?,?,?,?,?,?,?,?,?)`)
+          VALUES (?,?,?,?,?,?,?,?)`)
           .bind(crypto.randomUUID(), p.businessId, p.outletId, p.staffUserId, 'payment.cash_recorded',
             'payment', paymentId, JSON.stringify({ order_id: orderId, amount_minor: body.amount_minor, idempotency_key: key })),
       ]);
