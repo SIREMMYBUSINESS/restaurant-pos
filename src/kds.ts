@@ -218,6 +218,18 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
       return c.json({ event_id: body.event_id, status, replayed: true, tickets: current.results });
     }
 
+    // expected_version is the local ticket version before this transition.
+    // The cloud ledger stores one row per cloud station ticket, so count
+    // distinct accepted local events to enforce a contiguous event sequence.
+    const priorEvents = await c.env.DB.prepare(`SELECT COUNT(DISTINCT event_id) AS count
+      FROM kds_local_status_reconciliations
+      WHERE business_id=? AND outlet_id=? AND local_ticket_id=? AND order_operation_id=?`)
+      .bind(p.businessId, p.outletId, body.local_ticket_id, body.order_operation_id)
+      .first<{ count: number }>();
+    if (Number(priorEvents?.count ?? 0) !== (body.expected_version ?? 0) - 1) {
+      return fail(c, 409, 'local KDS event version is out of sequence; refresh local kitchen state');
+    }
+
     const current = await c.env.DB.prepare(`SELECT id,status FROM kitchen_tickets
       WHERE business_id=? AND outlet_id=? AND order_id=? AND id IN (${ticketIds.map(() => '?').join(',')})
       ORDER BY id`)
@@ -256,7 +268,29 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
         JSON.stringify({ local_ticket_id: body.local_ticket_id, order_operation_id: body.order_operation_id,
           cloud_ticket_ids: ticketIds, from: fromStatus, to: status }),
         p.businessId, p.outletId, body.event_id, ticketIds.length);
-    const results = await c.env.DB.batch([update, ...inserts, audit]);
+    let results;
+    try {
+      results = await c.env.DB.batch([update, ...inserts, audit]);
+    } catch {
+      // Concurrent exact retries may collide on the immutable event ledger's
+      // unique key. Convert only a fully matching committed ledger into replay.
+      const raced = await c.env.DB.prepare(`SELECT cloud_ticket_id,payload_hash
+        FROM kds_local_status_reconciliations
+        WHERE business_id=? AND outlet_id=? AND event_id=?`)
+        .bind(p.businessId, p.outletId, body.event_id)
+        .all<{ cloud_ticket_id: string; payload_hash: string }>();
+      const exact = raced.results.length === ticketIds.length &&
+        raced.results.every((row) => hashes.get(row.cloud_ticket_id) === row.payload_hash);
+      if (exact) {
+        const replayTickets = await c.env.DB.prepare(`SELECT id,status,updated_at FROM kitchen_tickets
+          WHERE business_id=? AND outlet_id=? AND order_id=? AND id IN (${placeholders})
+          ORDER BY id`)
+          .bind(p.businessId, p.outletId, acceptedOrder.id, ...ticketIds)
+          .all<{ id: string; status: string; updated_at: string }>();
+        return c.json({ event_id: body.event_id, status, replayed: true, tickets: replayTickets.results });
+      }
+      return fail(c, 409, 'cloud KDS event raced with another update; refresh and reconcile manually');
+    }
     if (Number(results[0]?.meta?.changes ?? 0) !== ticketIds.length ||
         results.slice(1, 1 + ticketIds.length).some((result) => Number(result.meta?.changes ?? 0) !== 1)) {
       const raced = await c.env.DB.prepare(`SELECT cloud_ticket_id,payload_hash

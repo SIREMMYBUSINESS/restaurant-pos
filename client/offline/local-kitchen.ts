@@ -32,7 +32,14 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-
 export class FetchLocalKitchenTransport implements LocalKitchenTransport {
   constructor(private readonly baseUrl: string, private readonly getHubToken: () => string | null | Promise<string | null>, private readonly fetcher: typeof fetch = fetch) {
     const parsed = new URL(baseUrl);
-    if (!['http:', 'https:'].includes(parsed.protocol)) throw new TypeError('local hub URL must use HTTP or HTTPS');
+    const loopback = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1' ||
+      parsed.hostname === '[::1]';
+    if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && loopback)) {
+      throw new TypeError('local hub transport requires HTTPS outside loopback development');
+    }
+    if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new TypeError('local hub URL must not contain credentials, query or fragment');
+    }
   }
   private async request(path: string, init: RequestInit = {}) {
     const token = await this.getHubToken();
@@ -134,6 +141,40 @@ export class LocalKitchenCoordinator {
     if (!record || record.ticket.orderOperationId !== input.orderOperationId) throw new Error('local ticket reconciliation mismatch');
     const ticket = await this.transport.reconcile(input);
     await this.store.update({ ...record, ticket });
+  }
+
+  /**
+   * Link every local ticket for an accepted outbox operation, then replay its
+   * queued kitchen events in version order. A failed cloud acknowledgement
+   * leaves the event persisted for the next resume attempt.
+   */
+  async reconcileAcceptedOperation(input: {
+    orderOperationId: string; cloudOrderId: string; cloudTicketIds: string[];
+  }, reconciler: CloudKitchenStatusReconciler): Promise<number> {
+    const records = await this.store.list(this.scope);
+    let linked = 0;
+    for (const record of records) {
+      if (record.ticket.orderOperationId !== input.orderOperationId) continue;
+      await this.reconcileAcceptedOrder({
+        localTicketId: record.ticket.localTicketId,
+        orderOperationId: input.orderOperationId,
+        cloudOrderId: input.cloudOrderId,
+        cloudTicketIds: input.cloudTicketIds,
+      });
+      await this.syncCloudStatusEvents(record.ticket.localTicketId, reconciler);
+      linked++;
+    }
+    return linked;
+  }
+
+  /** Resume pending cloud acknowledgements after app restart/reconnection. */
+  async resumeCloudStatusEvents(reconciler: CloudKitchenStatusReconciler): Promise<void> {
+    for (const record of await this.store.list(this.scope)) {
+      if (record.ticket.cloudOrderId && record.ticket.cloudTicketIds?.length &&
+          (record.pendingCloudEvents?.length ?? 0) > 0) {
+        await this.syncCloudStatusEvents(record.ticket.localTicketId, reconciler);
+      }
+    }
   }
 
   /** Replays locally queued kitchen events to cloud tickets after order acceptance. */
