@@ -81,10 +81,10 @@ describe('cloud KDS reconciliation client', () => {
       localTicketId: LOCAL_TICKET, orderOperationId: OPERATION,
       cloudOrderId: 'cloud-order-1', cloudTicketIds: ['cloud-ticket-1'],
     });
-    reachable = false;
     await coordinator.changeStatus(LOCAL_TICKET, 'preparing');
     const before = await store.get({ businessId: 'biz-1', outletId: 'outlet-1' }, LOCAL_TICKET);
-    assert.equal(before?.pendingEvents.length, 1);
+    assert.equal(before?.pendingEvents.length, 0); // LAN hub has acknowledged the event.
+    assert.equal(before?.pendingCloudEvents?.length, 1); // Cloud acknowledgement is still outstanding.
 
     let acknowledgements = 0;
     const cloud = {
@@ -93,7 +93,7 @@ describe('cloud KDS reconciliation client', () => {
     await coordinator.syncCloudStatusEvents(LOCAL_TICKET, cloud);
     const after = await store.get({ businessId: 'biz-1', outletId: 'outlet-1' }, LOCAL_TICKET);
     assert.equal(acknowledgements, 1);
-    assert.equal(after?.pendingEvents.length, 0);
+    assert.equal(after?.pendingCloudEvents?.length, 0);
     store.close();
   });
 
@@ -131,7 +131,7 @@ describe('cloud KDS reconciliation client', () => {
       async reconcile() { throw new Error('cloud unavailable'); },
     }), /cloud unavailable/);
     const saved = await store.get({ businessId: 'biz-1', outletId: 'outlet-1' }, LOCAL_TICKET);
-    assert.equal(saved?.pendingEvents.length, 1);
+    assert.equal(saved?.pendingCloudEvents?.length, 1);
     store.close();
   });
 });
