@@ -29,11 +29,11 @@ export async function loginPosStaff(options: PosSessionLogin): Promise<PosStaffS
     throw new TypeError('POS API URL must use HTTPS outside loopback and contain no credentials, query or fragment');
   }
   if (!/^[a-z0-9-]{2,80}$/.test(options.businessSlug.trim().toLowerCase()) ||
-      !options.staffUserId.trim() || !options.outletId.trim() || !/^\\d{6,12}$/.test(options.pin)) {
+      !options.staffUserId.trim() || !options.outletId.trim() || !/^\d{6,12}$/.test(options.pin)) {
     throw new TypeError('Business, staff, outlet and a 6–12 digit PIN are required');
   }
   const fetcher = options.fetcher ?? fetch;
-  const base = root.toString().replace(/\\/+$/, '');
+  const base = root.toString().replace(/\/+$/, '');
   const response = await fetcher(`${base}/auth/pin`, {
     method: 'POST',
     cache: 'no-store',
