@@ -37,8 +37,9 @@ describe('IndexedDB order outbox', () => {
   });
 
   it('atomically leases one operation across competing tabs', async () => {
-    const first = outbox();
-    const second = new IndexedDbOrderOutbox((first as unknown as { databaseName: string }).databaseName);
+    const databaseName = `restaurant-pos-shared-${++databaseNumber}`;
+    const first = new IndexedDbOrderOutbox(databaseName);
+    const second = new IndexedDbOrderOutbox(databaseName);
     instances.push(second);
     await Promise.all([first.open(), second.open()]);
     await first.enqueue(scope, payload, 100, operationId);
