@@ -8,14 +8,14 @@ The pack is a product default, not a legal determination. A Gambia outlet collec
 
 ## Tax calculations
 
-All monetary values are integer minor units. Item tax rates and labels are grouped for receipt breakdown; each group is rounded once. Inclusive tax is extracted from the gross amount. Exclusive tax is added to the amount due. Service charge is calculated separately from the item subtotal and can be marked taxable or non-taxable at outlet level.
+All monetary values are integer minor units. Each item may inherit the outlet's default rate or carry an explicit override (including an explicit zero-rated override). Item tax rates and labels are grouped for receipt breakdown; each group is rounded once. Inclusive tax is extracted from the gross amount. Exclusive tax is added to the amount due. Service charge is calculated separately from the item subtotal and can be marked taxable or non-taxable at outlet level.
 
 The order stores the tax mode, service charge, market code and registration-number snapshot. `order_taxes` stores the per-rate net and tax amounts. The total consistency trigger preserves the prior exclusive-tax formula for existing orders while supporting inclusive orders:
 
 - Inclusive: subtotal + service charge - discount.
 - Exclusive: subtotal + service charge + tax - discount.
 
-Tax and order-total snapshots cannot be changed after a recorded payment. Issued receipt snapshots remain immutable under migration 0003.
+Tax and order-total snapshots cannot be changed after a recorded payment. Payment-method codes must match an enabled tenant configuration and adapter; provider references are unique within a business/provider and immutable after recording. Receipt issuance stores immutable VAT, total, currency, tax-mode and registration-number snapshots.
 
 ## Payment adapter boundary
 
