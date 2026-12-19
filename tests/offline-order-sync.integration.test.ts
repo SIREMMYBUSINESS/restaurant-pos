@@ -181,36 +181,29 @@ describe('offline order client integration against the real order route and SQLi
     assert.equal(Number(server.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 1);
   });
 
-  it('blocks a payload conflict and never retries it automatically', async () => {
+  it('blocks a server-side idempotency conflict without retrying it', async () => {
     const server = createServer(); databases.push(server.db);
-    const box = makeOutbox();
+    const operationId = '123e4567-e89b-42d3-a456-426614174000';
     const client = new OrderSyncClient({
-      outbox: box, scope, endpoint: '/orders', getAccessToken: () => TOKEN,
+      outbox: makeOutbox(), scope, endpoint: '/orders', getAccessToken: () => TOKEN,
       isOnline: () => true,
-      fetcher: (async (input, init) => {
-        const body = JSON.parse(String(init?.body));
-        const changed = { ...body, lines: [{ item_id: 'item-1', quantity: 3, modifiers: [] }] };
-        return server.app.request(String(input), {
-          ...init, body: JSON.stringify(changed),
-        }, server.env);
-      }) as typeof fetch,
+      fetcher: (async (input, init) => server.app.request(String(input), init, server.env)) as typeof fetch,
     });
     await client.open();
-    await box.enqueue(scope, payload, Date.now(), '123e4567-e89b-42d3-a456-426614174000');
-    const claimed = await box.claimNext(scope, 'seed-worker');
-    assert.ok(claimed);
-    // Seed the server with the same operation ID but a different semantic payload.
-    const response = await server.app.request('/orders', {
+    await server.app.request('/orders', {
       method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ operation_id: claimed.operationId, ...payload, lines: [{ item_id: 'item-1', quantity: 1 }] }),
+      body: JSON.stringify({
+        operation_id: operationId, order_type: 'takeaway',
+        lines: [{ item_id: 'item-1', quantity: 1, modifiers: [] }],
+      }),
     }, server.env);
-    assert.equal(response.status, 201);
-    // The local operation is already leased by seed-worker; the sender cannot steal it.
-    await box.recordFailure(scope, claimed.operationId, 'seed-worker', { status: 409, message: 'conflict' });
-    const row = (await box.list(scope))[0];
+    await client['options'].outbox.enqueue(scope, payload, Date.now(), operationId);
+    const processed = await client.drainAvailable();
+    assert.equal(processed, 1);
+    const row = (await client.listOperations())[0];
     assert.equal(row.state, 'blocked');
     assert.equal(row.blockReason, 'conflict');
     assert.equal(await client.drainAvailable(), 0);
     assert.equal(Number(server.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
   });
-});
+});});
