@@ -79,7 +79,6 @@ describe('order-to-local-kitchen reconciliation lifecycle', () => {
     const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
     const waiterIdentity = { businessId: 'biz', outletId: 'outlet', deviceId: 'waiter-device', role: 'waiter' as const };
     const kitchenIdentity = { businessId: 'biz', outletId: 'outlet', deviceId: 'kitchen-device', role: 'kitchen' as const };
-    const localId = crypto.randomUUID();
     const operationId = crypto.randomUUID();
     const order: LocalKitchenOrder = { orderType: 'takeaway', lines: [
       { itemId: 'rice', name: 'Jollof rice', quantity: 1, station: 'kitchen' },
@@ -94,8 +93,10 @@ describe('order-to-local-kitchen reconciliation lifecycle', () => {
     const waiter = new LocalKitchenCoordinator(
       { businessId: 'biz', outletId: 'outlet' }, waiterIdentity.deviceId, store, transport,
     );
-    await waiter.createDraft(operationId, order);
-    const hubTicket = (await hub.list(kitchenIdentity))[0];
+    const created = await waiter.createDraft(operationId, order);
+    const localId = created.ticket.localTicketId;
+    const hubTicket = (await hub.list(kitchenIdentity)).find((ticket) => ticket.localTicketId === localId);
+    assert.ok(hubTicket, 'waiter ticket must be published to the shared LAN hub');
     await hub.transition(kitchenIdentity, {
       eventId: crypto.randomUUID(), localTicketId: localId, expectedVersion: hubTicket.version,
       status: 'preparing', deviceId: kitchenIdentity.deviceId, createdAt: 200,
