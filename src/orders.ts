@@ -37,8 +37,10 @@ function normalizeBody(body: OrderBody) {
   if (!['dine_in', 'takeaway', 'delivery'].includes(body.order_type ?? '')) {
     throw new TypeError('order_type is invalid');
   }
-  if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 100) {
-    throw new TypeError('lines must contain between 1 and 100 entries');
+  // D1 permits at most 100 bound parameters per query. The item lookup binds
+  // business_id + outlet_id + one placeholder per distinct item (98 max).
+  if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > 98) {
+    throw new TypeError('lines must contain between 1 and 98 entries');
   }
   const lines = body.lines.map((line) => {
     if (!line || typeof line.item_id !== 'string' || !line.item_id || line.item_id.length > 128 ||
@@ -52,6 +54,15 @@ function normalizeBody(body: OrderBody) {
     const notes = typeof line.notes === 'string' ? line.notes.slice(0, 500) : null;
     return { item_id: line.item_id, quantity: line.quantity as number, modifiers, notes };
   });
+  const distinctItemIds = new Set(lines.map((line) => line.item_id));
+  if (distinctItemIds.size > 98) {
+    throw new TypeError('an order may contain at most 98 distinct menu items');
+  }
+  // The modifier lookup binds business_id + one placeholder per option (99 max).
+  const distinctModifierIds = new Set(lines.flatMap((line) => line.modifiers));
+  if (distinctModifierIds.size > 99) {
+    throw new TypeError('an order may contain at most 99 distinct modifier options');
+  }
   return {
     operation_id: body.operation_id!.toLowerCase(),
     order_type: body.order_type!,
