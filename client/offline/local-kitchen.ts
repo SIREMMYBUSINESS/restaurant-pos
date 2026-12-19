@@ -193,7 +193,7 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   }
   async update(record: LocalTicketRecord) {
     const scopeKey = this.scopeKey(record.ticket.scope);
-    await this.transaction<void>((store, done) => {
+    await this.transaction<void>('readwrite', (store, done) => {
       store.put({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey, record });
       done(undefined);
     });
