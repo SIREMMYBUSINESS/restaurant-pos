@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { MARKET_PACKS } from './markets';
 import { registerAuthRoutes, type AuthEnv } from './auth';
+import { registerCatalogRoutes } from './catalog';
 
 const app = new Hono<AuthEnv>();
 
@@ -16,6 +17,7 @@ app.get('/market-packs/:countryCode', (c) => {
 });
 
 registerAuthRoutes(app);
+registerCatalogRoutes(app);
 
 app.get('/', (c) => c.json({
   name: 'restaurant-pos-api',

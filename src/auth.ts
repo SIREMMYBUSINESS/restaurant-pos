@@ -92,7 +92,7 @@ async function recordFailure(db: D1Database, key: string, now: string) {
 async function clearFailures(db: D1Database, key: string) {
   await db.prepare('DELETE FROM auth_login_attempts WHERE attempt_key=?').bind(key).run();
 }
-async function authenticate(c: Context<AuthEnv>): Promise<AuthPrincipal | null> {
+export async function authenticate(c: Context<AuthEnv>): Promise<AuthPrincipal | null> {
   const header = c.req.header('Authorization') || '';
   const match = /^Bearer ([a-f0-9]{64})$/i.exec(header);
   if (!match) return null;
