@@ -32,7 +32,7 @@ def main() -> int:
         "order_line_modifiers", "payments", "audit_events", "pos_devices",
         "auth_sessions", "shifts", "shift_orders", "kitchen_tickets",
         "kitchen_ticket_lines", "delivery_fulfilments", "payment_events",
-        "payment_refunds", "sync_operations", "receipt_issuances", "order_taxes", "business_payment_methods", "auth_login_attempts",
+        "payment_refunds", "sync_operations", "receipt_issuances", "order_taxes", "business_payment_methods", "auth_login_attempts", "kds_local_status_reconciliations",
     }
     actual = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"

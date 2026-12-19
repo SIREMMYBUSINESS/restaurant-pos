@@ -10,6 +10,7 @@ const PAGE_MAX = 50;
 function fail(c: Context<AuthEnv>, status: 400 | 401 | 403 | 404 | 409, error: string) {
   return c.json({ error }, status);
 }
+
 function canReadKds(principal: AuthPrincipal) {
   return ['owner', 'manager', 'kitchen', 'waiter'].includes(principal.role);
 }
@@ -156,4 +157,124 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
     if (!results[0]?.meta?.changes) return fail(c, 409, 'ticket changed; refresh the KDS queue and retry');
     return c.json({ ticket_id: ticketId, previous_status: ticket.status, status: nextStatus, updated_at: now });
   });
+  // Apply one local event to every cloud ticket from an accepted order atomically.
+  app.post('/kds/reconcile-local-status', async (c) => {
+    const p = c.get('principal');
+    if (!p.deviceId) return fail(c, 403, 'a registered POS device is required for KDS reconciliation');
+    const body = await c.req.json<{
+      event_id?: string; local_ticket_id?: string; order_operation_id?: string;
+      expected_version?: number; status?: string; cloud_ticket_ids?: string[];
+    }>().catch(() => null);
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+    if (!body || !uuid.test(body.event_id ?? '') || !uuid.test(body.local_ticket_id ?? '') ||
+        !uuid.test(body.order_operation_id ?? '') ||
+        !Number.isSafeInteger(body.expected_version) || (body.expected_version ?? 0) < 1 ||
+        !['preparing', 'ready', 'served'].includes(body.status ?? '') ||
+        !Array.isArray(body.cloud_ticket_ids) || body.cloud_ticket_ids.length < 1 ||
+        body.cloud_ticket_ids.length > 10 ||
+        body.cloud_ticket_ids.some((id) => typeof id !== 'string' || !id || id.length > 128) ||
+        new Set(body.cloud_ticket_ids).size !== body.cloud_ticket_ids.length) {
+      return fail(c, 400, 'local KDS reconciliation payload is invalid');
+    }
+    const status = body.status as 'preparing' | 'ready' | 'served';
+    const fromStatus: TicketStatus = status === 'preparing' ? 'queued' : status === 'ready' ? 'preparing' : 'ready';
+    if (!canAdvance(p, fromStatus, status)) return fail(c, 403, 'role cannot apply this kitchen status transition');
+    const ticketIds = [...body.cloud_ticket_ids].sort();
+    const acceptedOrder = await c.env.DB.prepare(`SELECT o.id
+      FROM orders o JOIN sync_operations s
+        ON s.business_id=o.business_id AND s.outlet_id=o.outlet_id AND s.operation_id=o.client_uuid
+      WHERE o.business_id=? AND o.outlet_id=? AND o.client_uuid=?
+        AND s.operation_type='create_order' AND s.state='succeeded'
+        AND o.status IN ('submitted','partially_paid','paid')`)
+      .bind(p.businessId, p.outletId, body.order_operation_id)
+      .first<{ id: string }>();
+    if (!acceptedOrder) return fail(c, 404, 'cloud-accepted order not found for local operation');
+
+    const hashes = new Map<string, string>();
+    for (const cloudTicketId of ticketIds) {
+      const payload = JSON.stringify({
+        event_id: body.event_id, local_ticket_id: body.local_ticket_id,
+        order_operation_id: body.order_operation_id, expected_version: body.expected_version,
+        status, cloud_ticket_ids: ticketIds, cloud_ticket_id: cloudTicketId,
+      });
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
+      hashes.set(cloudTicketId, [...new Uint8Array(digest)]
+        .map((value) => value.toString(16).padStart(2, '0')).join(''));
+    }
+    const existing = await c.env.DB.prepare(`SELECT cloud_ticket_id,payload_hash
+      FROM kds_local_status_reconciliations
+      WHERE business_id=? AND outlet_id=? AND event_id=?`)
+      .bind(p.businessId, p.outletId, body.event_id)
+      .all<{ cloud_ticket_id: string; payload_hash: string }>();
+    if (existing.results.length) {
+      const exact = existing.results.length === ticketIds.length &&
+        existing.results.every((row) => hashes.get(row.cloud_ticket_id) === row.payload_hash);
+      if (!exact) return fail(c, 409, 'local KDS event ID conflicts with a different reconciliation');
+      const current = await c.env.DB.prepare(`SELECT id,status,updated_at FROM kitchen_tickets
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id IN (${ticketIds.map(() => '?').join(',')})
+        ORDER BY id`)
+        .bind(p.businessId, p.outletId, acceptedOrder.id, ...ticketIds)
+        .all<{ id: string; status: string; updated_at: string }>();
+      return c.json({ event_id: body.event_id, status, replayed: true, tickets: current.results });
+    }
+
+    const current = await c.env.DB.prepare(`SELECT id,status FROM kitchen_tickets
+      WHERE business_id=? AND outlet_id=? AND order_id=? AND id IN (${ticketIds.map(() => '?').join(',')})
+      ORDER BY id`)
+      .bind(p.businessId, p.outletId, acceptedOrder.id, ...ticketIds)
+      .all<{ id: string; status: TicketStatus }>();
+    if (current.results.length !== ticketIds.length) return fail(c, 404, 'one or more cloud kitchen tickets were not found');
+    if (current.results.some((ticket) => ticket.status !== fromStatus)) {
+      return fail(c, 409, 'cloud KDS state differs from the local event predecessor; manual reconciliation required');
+    }
+
+    const now = new Date().toISOString();
+    const placeholders = ticketIds.map(() => '?').join(',');
+    const update = c.env.DB.prepare(`UPDATE kitchen_tickets SET status=?,updated_at=?
+      WHERE business_id=? AND outlet_id=? AND order_id=? AND status=? AND id IN (${placeholders})
+        AND (SELECT COUNT(*) FROM kitchen_tickets
+          WHERE business_id=? AND outlet_id=? AND order_id=? AND status=? AND id IN (${placeholders}))=?`)
+      .bind(status, now, p.businessId, p.outletId, acceptedOrder.id, fromStatus, ...ticketIds,
+        p.businessId, p.outletId, acceptedOrder.id, fromStatus, ...ticketIds, ticketIds.length);
+    const inserts = ticketIds.map((cloudTicketId) => c.env.DB.prepare(`INSERT INTO kds_local_status_reconciliations
+      (business_id,outlet_id,event_id,cloud_ticket_id,local_ticket_id,order_operation_id,
+       actor_device_id,expected_version,from_status,to_status,payload_hash,applied_at)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,?
+      WHERE EXISTS (SELECT 1 FROM kitchen_tickets
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND status=? AND updated_at=?)`)
+      .bind(p.businessId, p.outletId, body.event_id, cloudTicketId, body.local_ticket_id,
+        body.order_operation_id, p.deviceId, body.expected_version, fromStatus, status,
+        hashes.get(cloudTicketId), now,
+        p.businessId, p.outletId, acceptedOrder.id, cloudTicketId, status, now));
+    const audit = c.env.DB.prepare(`INSERT INTO audit_events
+      (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
+      SELECT ?,?,?,?,?,?,?,?
+      WHERE (SELECT COUNT(*) FROM kds_local_status_reconciliations
+        WHERE business_id=? AND outlet_id=? AND event_id=?)=?`)
+      .bind(crypto.randomUUID(), p.businessId, p.outletId, p.staffUserId,
+        'kds.local_status_reconciled', 'kitchen_event', body.event_id,
+        JSON.stringify({ local_ticket_id: body.local_ticket_id, order_operation_id: body.order_operation_id,
+          cloud_ticket_ids: ticketIds, from: fromStatus, to: status }),
+        p.businessId, p.outletId, body.event_id, ticketIds.length);
+    const results = await c.env.DB.batch([update, ...inserts, audit]);
+    if (Number(results[0]?.meta?.changes ?? 0) !== ticketIds.length ||
+        results.slice(1, 1 + ticketIds.length).some((result) => Number(result.meta?.changes ?? 0) !== 1)) {
+      const raced = await c.env.DB.prepare(`SELECT cloud_ticket_id,payload_hash
+        FROM kds_local_status_reconciliations
+        WHERE business_id=? AND outlet_id=? AND event_id=?`)
+        .bind(p.businessId, p.outletId, body.event_id)
+        .all<{ cloud_ticket_id: string; payload_hash: string }>();
+      const exact = raced.results.length === ticketIds.length &&
+        raced.results.every((row) => hashes.get(row.cloud_ticket_id) === row.payload_hash);
+      if (exact) return c.json({ event_id: body.event_id, status, replayed: true });
+      return fail(c, 409, 'cloud KDS state changed concurrently; refresh and reconcile manually');
+    }
+    const updated = await c.env.DB.prepare(`SELECT id,status,updated_at FROM kitchen_tickets
+      WHERE business_id=? AND outlet_id=? AND order_id=? AND id IN (${placeholders})
+      ORDER BY id`)
+      .bind(p.businessId, p.outletId, acceptedOrder.id, ...ticketIds)
+      .all<{ id: string; status: string; updated_at: string }>();
+    return c.json({ event_id: body.event_id, status, replayed: false, tickets: updated.results });
+  });
+
 }
