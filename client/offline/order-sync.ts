@@ -122,9 +122,15 @@ export class OrderSyncCoordinator {
   }
 
   /** Persists a draft. It never creates a sale or KDS ticket while offline. */
-  async saveDraft(payload: CreateOrderPayload): Promise<OutboxOperation> {
+  async saveDraft(
+    payload: CreateOrderPayload,
+    beforeSync?: (operation: OutboxOperation) => Promise<void>,
+  ): Promise<OutboxOperation> {
     if (!this.started) throw new Error('order sync coordinator must be started before saving drafts');
     const operation = await this.options.outbox.enqueue(this.options.scope, payload, this.now());
+    // The host can durably create the local kitchen ticket before an online
+    // drain is allowed to accept the cloud order.
+    await beforeSync?.(operation);
     this.emit({
       operationId: operation.operationId,
       state: operation.state === 'succeeded' ? 'accepted' : operation.state === 'blocked' ? 'blocked' : 'pending_sync',
@@ -155,7 +161,7 @@ export class OrderSyncCoordinator {
         const token = await this.options.getAccessToken();
         if (!token) throw new HttpSyncError({ status: 401, message: 'Sign in again to sync this draft.' });
         const payload = JSON.parse(operation.payloadJson) as CreateOrderPayload;
-        const { cash_payment: cashPayment, ...orderPayload } = payload;
+        const { cash_payment: cashPayment, local_kitchen_order: _localKitchenOrder, ...orderPayload } = payload;
         const orderResponse = await this.fetcher(`${this.options.apiBaseUrl.replace(/\/+$/, '')}/orders`, {
           method: 'POST',
           headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },

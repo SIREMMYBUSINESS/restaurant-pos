@@ -11,9 +11,12 @@ export type LocalTicketRecord = {
   pendingCloudEvents?: KitchenStatusEvent[];
 };
 export interface LocalKitchenStore {
+  open?(): Promise<void>;
+  close?(): void;
   put(record: LocalTicketRecord): Promise<void>;
   get(scope: HubScope, localTicketId: string): Promise<LocalTicketRecord | null>;
   list(scope: HubScope): Promise<LocalTicketRecord[]>;
+  findByOperation?(scope: HubScope, operationId: string): Promise<LocalTicketRecord | null>;
   update(record: LocalTicketRecord): Promise<void>;
 }
 export interface CloudKitchenStatusReconciler {
@@ -89,6 +92,9 @@ export class LocalKitchenCoordinator {
     private readonly uuid = () => crypto.randomUUID(),
   ) {}
 
+  async open(): Promise<void> { await this.store.open?.(); }
+  close(): void { this.store.close?.(); }
+
   async createDraft(orderOperationId: string, order: LocalKitchenOrder): Promise<LocalTicketRecord> {
     if (!UUID.test(orderOperationId)) throw new TypeError('order operation ID must be a UUID');
     const localTicketId = this.uuid();
@@ -99,7 +105,17 @@ export class LocalKitchenCoordinator {
       order, status: 'queued', version: 1, createdAt: timestamp, updatedAt: timestamp,
     };
     const record: LocalTicketRecord = { ticket, delivery: 'pending_delivery', pendingEvents: [], pendingCloudEvents: [] };
-    await this.store.put(record);
+    try {
+      await this.store.put(record);
+    } catch (error) {
+      // A second POS tab can race the same outbox operation. The unique
+      // operation index elects one local ticket; exact duplicates reuse it.
+      const raced = this.store.findByOperation
+        ? await this.store.findByOperation(this.scope, orderOperationId)
+        : null;
+      if (raced && JSON.stringify(raced.ticket.order) === JSON.stringify(order)) return raced;
+      throw error;
+    }
     try {
       const delivered = await this.transport.publish({ localTicketId, orderOperationId, order });
       const saved = { ...record, ticket: delivered, delivery: 'delivered' as const };
@@ -130,6 +146,10 @@ export class LocalKitchenCoordinator {
     await this.store.update(updated);
     await this.syncRecord(updated);
     return (await this.store.get(this.scope, localTicketId)) ?? updated;
+  }
+
+  async getRecord(localTicketId: string): Promise<LocalTicketRecord | null> {
+    return this.store.get(this.scope, localTicketId);
   }
 
   async syncPending(): Promise<void> {
@@ -228,12 +248,16 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   constructor(private readonly name = 'restaurant-pos-local-kitchen-v1', private readonly factory: IDBFactory = indexedDB) {}
   async open() {
     if (this.db) return;
-    const request = this.factory.open(this.name, 1);
+    const request = this.factory.open(this.name, 2);
     request.onupgradeneeded = () => {
       const db = request.result;
       if (!db.objectStoreNames.contains('tickets')) {
         const store = db.createObjectStore('tickets', { keyPath: 'key' });
         store.createIndex('scopeKey', 'scopeKey', { unique: false });
+      }
+      const store = request.transaction!.objectStore('tickets');
+      if (!store.indexNames.contains('operationKey')) {
+        store.createIndex('operationKey', 'operationKey', { unique: true });
       }
     };
     this.db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -245,6 +269,7 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   close() { this.db?.close(); this.db = undefined; }
   private key(scope: HubScope, id: string) { return `${scope.businessId}/${scope.outletId}/${id}`; }
   private scopeKey(scope: HubScope) { return `${scope.businessId}/${scope.outletId}`; }
+  private operationKey(scope: HubScope, operationId: string) { return `${this.scopeKey(scope)}/${operationId}`; }
   private async transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> {
     if (!this.db) throw new Error('local kitchen store is not open');
     return new Promise<T>((resolve, reject) => {
@@ -259,14 +284,16 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   async put(record: LocalTicketRecord) {
     const scopeKey = this.scopeKey(record.ticket.scope);
     await this.transaction<void>('readwrite', (store, done) => {
-      store.add({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey, record });
+      store.add({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey,
+        operationKey: this.operationKey(record.ticket.scope, record.ticket.orderOperationId), record });
       done(undefined);
     });
   }
   async update(record: LocalTicketRecord) {
     const scopeKey = this.scopeKey(record.ticket.scope);
     await this.transaction<void>('readwrite', (store, done) => {
-      store.put({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey, record });
+      store.put({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey,
+        operationKey: this.operationKey(record.ticket.scope, record.ticket.orderOperationId), record });
       done(undefined);
     });
   }
@@ -280,6 +307,12 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
     return this.transaction<LocalTicketRecord[]>('readonly', (store, done) => {
       const request = store.index('scopeKey').getAll(this.scopeKey(scope));
       request.onsuccess = () => done((request.result as Array<{ record: LocalTicketRecord }>).map((row) => row.record));
+    });
+  }
+  async findByOperation(scope: HubScope, operationId: string) {
+    return this.transaction<LocalTicketRecord | null>('readonly', (store, done) => {
+      const request = store.index('operationKey').get(this.operationKey(scope, operationId));
+      request.onsuccess = () => done((request.result as { record: LocalTicketRecord } | undefined)?.record ?? null);
     });
   }
 }
