@@ -40,4 +40,4 @@ Dine-in orders must include an outlet-owned active `dining_table_id`. Other orde
 
 ## Current scope and safeguards
 
-This is the server-side order-write foundation only. It does not implement the IndexedDB outbox, retry scheduler, KDS read/state endpoints, live event delivery, cursor recovery, payment capture, or hosted D1 migration. Migration files remain local repository changes until separately reviewed and explicitly applied to a hosted environment.
+This is the server-side order-write foundation. The repository now also contains an isolated browser IndexedDB outbox library with stable operation IDs, leases and retry classification, but it is not yet connected to a POS screen, network sender or scheduler. KDS read/state endpoints are implemented separately; live event delivery, cursor recovery client integration, payment capture and hosted D1 migration remain out of scope. Migration files remain local repository changes until separately reviewed and explicitly applied to a hosted environment.

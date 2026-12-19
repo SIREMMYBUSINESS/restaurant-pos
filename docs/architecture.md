@@ -36,7 +36,7 @@ Every tenant-owned row includes `business_id`. Operational rows also include `ou
 
 ## Offline synchronization
 
-The POS client will persist pending operations in IndexedDB. The server must enforce idempotency on a stable client operation ID and return the original result for a duplicate request. Conflict handling, retry policy and device revocation are specified before enabling offline sales in production.
+The repository includes a browser IndexedDB order-outbox foundation with stable operation IDs, atomic multi-tab leases, bounded retry/backoff and explicit blocked states. It is not yet wired to a POS UI, sender or scheduler. The server enforces idempotency on the stable client operation ID and returns the original result for an exact duplicate request. Offline sales remain disabled until client integration, conflict handling, device-revocation behavior and end-to-end reconnect tests are complete.
 
 ## Non-goals for the foundation PR
 
