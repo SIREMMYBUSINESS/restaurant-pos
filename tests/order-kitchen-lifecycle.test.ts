@@ -72,4 +72,70 @@ describe('order-to-local-kitchen reconciliation lifecycle', () => {
     assert.equal((await reopened.get({ businessId:'biz', outletId:'outlet' }, LOCAL))?.pendingCloudEvents?.length, 0);
     reopened.close();
   });
+  it('replicates kitchen-device events to the waiter store and resumes ordered cloud replay after interruption', async () => {
+    const dbName = `cross-device-kds-${crypto.randomUUID()}`;
+    const store = new IndexedDbLocalKitchenStore(dbName);
+    await store.open();
+    const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
+    const waiterIdentity = { businessId: 'biz', outletId: 'outlet', deviceId: 'waiter-device', role: 'waiter' as const };
+    const kitchenIdentity = { businessId: 'biz', outletId: 'outlet', deviceId: 'kitchen-device', role: 'kitchen' as const };
+    const localId = crypto.randomUUID();
+    const operationId = crypto.randomUUID();
+    const order: LocalKitchenOrder = { orderType: 'takeaway', lines: [
+      { itemId: 'rice', name: 'Jollof rice', quantity: 1, station: 'kitchen' },
+    ] };
+    const transport: LocalKitchenTransport = {
+      async publish(input) { return (await hub.publish(waiterIdentity, input)).ticket; },
+      async transition(event) { return (await hub.transition(kitchenIdentity, event)).ticket; },
+      async list() { return hub.list(waiterIdentity); },
+      async listEvents(id, afterVersion) { return hub.events(waiterIdentity, id, afterVersion); },
+      async reconcile(input) { return hub.reconcile(waiterIdentity, input); },
+    };
+    const waiter = new LocalKitchenCoordinator(
+      { businessId: 'biz', outletId: 'outlet' }, waiterIdentity.deviceId, store, transport,
+    );
+    await waiter.createDraft(operationId, order);
+    const hubTicket = (await hub.list(kitchenIdentity))[0];
+    await hub.transition(kitchenIdentity, {
+      eventId: crypto.randomUUID(), localTicketId: localId, expectedVersion: hubTicket.version,
+      status: 'preparing', deviceId: kitchenIdentity.deviceId, createdAt: 200,
+    });
+    await hub.transition(kitchenIdentity, {
+      eventId: crypto.randomUUID(), localTicketId: localId, expectedVersion: 2,
+      status: 'ready', deviceId: kitchenIdentity.deviceId, createdAt: 300,
+    });
+
+    assert.equal(await waiter.importHubEvents(), 2);
+    const imported = await waiter.getRecord(localId);
+    assert.deepEqual(imported?.pendingCloudEvents?.map((event) => event.expectedVersion), [1, 2]);
+    assert.equal(imported?.ticket.status, 'ready');
+
+    await waiter.reconcileAcceptedOrder({
+      localTicketId: localId, orderOperationId: operationId,
+      cloudOrderId: 'cloud-order-1', cloudTicketIds: ['cloud-ticket-1'],
+    });
+    const applied: number[] = [];
+    let failSecond = true;
+    await assert.rejects(() => waiter.syncCloudStatusEvents(localId, {
+      async reconcile({ event }) {
+        applied.push(event.expectedVersion);
+        if (event.expectedVersion === 2 && failSecond) { failSecond = false; throw new Error('cloud temporarily unavailable'); }
+      },
+    }), /temporarily unavailable/);
+    assert.deepEqual(applied, [1, 2]);
+    store.close();
+
+    const reopened = new IndexedDbLocalKitchenStore(dbName);
+    await reopened.open();
+    const resumed = new LocalKitchenCoordinator(
+      { businessId: 'biz', outletId: 'outlet' }, waiterIdentity.deviceId, reopened, transport,
+    );
+    const replayed: number[] = [];
+    await resumed.resumeCloudStatusEvents({ async reconcile({ event }) { replayed.push(event.expectedVersion); } });
+    assert.deepEqual(replayed, [2]);
+    assert.equal((await resumed.getRecord(localId))?.pendingCloudEvents?.length, 0);
+    assert.equal(await resumed.importHubEvents(), 0);
+    reopened.close();
+  });
+
 });
