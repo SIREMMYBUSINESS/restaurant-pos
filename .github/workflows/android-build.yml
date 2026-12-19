@@ -1,0 +1,93 @@
+name: Android debug build
+
+on:
+  pull_request:
+    paths:
+      - "client/**"
+      - "src/**"
+      - "hub/**"
+      - "capacitor.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "index.html"
+      - "scripts/harden_android_manifest.py"
+      - ".github/workflows/android-build.yml"
+      - "docs/android-device-build.md"
+  push:
+    branches: [main]
+    paths:
+      - "client/**"
+      - "src/**"
+      - "hub/**"
+      - "capacitor.config.ts"
+      - "package.json"
+      - "package-lock.json"
+      - "vite.config.ts"
+      - "index.html"
+      - "scripts/harden_android_manifest.py"
+      - ".github/workflows/android-build.yml"
+      - "docs/android-device-build.md"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-debug-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-debug:
+    name: Build unsigned Android debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install JavaScript dependencies
+        run: npm install
+
+      - name: Validate application code
+        run: |
+          npm run typecheck
+          npm run test
+          python3 scripts/validate_schema.py
+          npm run build:pos
+
+      - name: Generate native Android host
+        run: npx cap add android
+
+      - name: Sync web assets and native plugins
+        run: npx cap sync android
+
+      - name: Disable Android backup for device credentials
+        run: python3 scripts/harden_android_manifest.py android/app/src/main/AndroidManifest.xml
+
+      - name: Build debug APK
+        working-directory: android
+        run: |
+          chmod +x ./gradlew
+          ./gradlew --no-daemon assembleDebug
+
+      - name: Publish installable debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: restaurant-pos-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 14
