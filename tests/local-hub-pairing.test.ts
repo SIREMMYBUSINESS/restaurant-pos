@@ -90,10 +90,16 @@ describe('local hub secure device pairing', () => {
       );
       const other = pairing.exchange(otherCode.code);
       assert.throws(() => pairing.revokeDevice(manager, other.device.deviceId), /device_not_found/);
+      const peerManagerCode = pairing.createPairingCode(
+        { businessId: 'biz-a', outletId: 'outlet-a' }, 'manager', 'Peer Manager',
+      );
+      const peerManager = pairing.exchange(peerManagerCode.code);
+      assert.throws(() => pairing.revokeDevice(manager, peerManager.device.deviceId), /role_forbidden/);
       assert.throws(() => pairing.revokeDevice({
         ...manager, role: 'waiter',
       }, other.device.deviceId), /role_forbidden/);
       assert.ok(pairing.authenticate(other.token));
+      assert.ok(pairing.authenticate(peerManager.token));
     } finally {
       pairing.close();
     }
