@@ -36,7 +36,7 @@ Every tenant-owned row includes `business_id`. Operational rows also include `ou
 
 ## Offline synchronization
 
-The repository includes a browser IndexedDB order-outbox foundation with stable operation IDs, atomic multi-tab leases, bounded retry/backoff and explicit blocked states. It is not yet wired to a POS UI, sender or scheduler. The server enforces idempotency on the stable client operation ID and returns the original result for an exact duplicate request. Offline sales remain disabled until client integration, conflict handling, device-revocation behavior and end-to-end reconnect tests are complete.
+The browser integration layer now connects the IndexedDB outbox to an authenticated `POST /orders` sender, bounded retry scheduler, reconnect and tab-visibility wakeups, and explicit pending/blocked outcomes. Integration tests exercise the real Hono order handler against the repository migrations and SQLite transaction adapter, including a lost response after server commit and idempotent reconnect replay. The hard-coded `OFFLINE_ORDER_CAPTURE_ENABLED=false` gate rejects new order submissions when already offline. A request that loses connectivity after it begins remains pending and is not considered accepted until the server confirms it. There is still no full POS screen/PWA or service worker; offline capture remains disabled pending UX, device/session lifecycle, browser/device matrix and separate release-gate review.
 
 ## Non-goals for the foundation PR
 
