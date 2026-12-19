@@ -21,7 +21,8 @@ class SqliteD1Statement {
     return (row ?? null) as T | null;
   }
   async all<T>() {
-    return { results: this.db.prepare(this.sql).all(...(this.values as never[]) as T[]) };
+    const results = this.db.prepare(this.sql).all(...(this.values as never[]));
+    return { results: results as T[] };
   }
   async run() {
     const result = this.db.prepare(this.sql).run(...(this.values as never[]));
@@ -129,7 +130,7 @@ describe('transactional order creation against migrated SQLite schema', () => {
     assert.equal(response.status, 201);
     const result = await response.json() as { order_id: string; total_minor: number; replayed: boolean };
     assert.equal(result.replayed, false);
-    assert.equal(result.total_minor, 1900); // 1000 + 200 modifier + 2 * 500, inclusive VAT.
+    assert.equal(result.total_minor, 2200); // 1000 + 200 modifier + 2 * 500, inclusive VAT.
     assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
     assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM order_lines').get()?.n), 2);
     assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM order_line_modifiers').get()?.n), 1);
