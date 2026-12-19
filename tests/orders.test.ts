@@ -26,24 +26,25 @@ function appWithPrincipal(role: 'owner' | 'manager' | 'cashier' | 'waiter' | 'ki
     async batch() { return []; },
   };
   const app = new Hono<AuthEnv>();
-  app.use('*', async (c, next) => { c.env = { DB: db as unknown as D1Database }; await next(); });
   registerOrderRoutes(app);
-  return app;
+  return { app, env: { DB: db as unknown as D1Database } };
 }
 
 describe('transactional order API authorization', () => {
   it('rejects requests without a valid staff session', async () => {
-    const response = await appWithPrincipal(null).request('/orders', {
+    const fixture = appWithPrincipal(null);
+    const response = await fixture.app.request('/orders', {
       method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}',
-    });
+    }, fixture.env);
     assert.equal(response.status, 401);
   });
 
   it('does not allow kitchen staff to create orders', async () => {
-    const response = await appWithPrincipal('kitchen').request('/orders', {
+    const fixture = appWithPrincipal('kitchen');
+    const response = await fixture.app.request('/orders', {
       method: 'POST', headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' },
       body: '{}',
-    });
+    }, fixture.env);
     assert.equal(response.status, 403);
   });
 });
