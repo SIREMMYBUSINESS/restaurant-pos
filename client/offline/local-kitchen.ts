@@ -173,12 +173,11 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   close() { this.db?.close(); this.db = undefined; }
   private key(scope: HubScope, id: string) { return `${scope.businessId}/${scope.outletId}/${id}`; }
   private scopeKey(scope: HubScope) { return `${scope.businessId}/${scope.outletId}`; }
-  private store() { if (!this.db) throw new Error('local kitchen store is not open'); return this.db.transaction('tickets', 'readwrite').objectStore('tickets'); }
   private async transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore, done: (value: T) => void) => void): Promise<T> {
     if (!this.db) throw new Error('local kitchen store is not open');
     return new Promise<T>((resolve, reject) => {
       const tx = this.db!.transaction('tickets', mode);
-      let value: T;
+      let value!: T;
       action(tx.objectStore('tickets'), (result) => { value = result; });
       tx.oncomplete = () => resolve(value);
       tx.onerror = () => reject(tx.error ?? new Error('local kitchen transaction failed'));
@@ -187,7 +186,7 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
   }
   async put(record: LocalTicketRecord) {
     const scopeKey = this.scopeKey(record.ticket.scope);
-    await this.transaction<void>((store, done) => {
+    await this.transaction<void>('readwrite', (store, done) => {
       store.add({ key: this.key(record.ticket.scope, record.ticket.localTicketId), scopeKey, record });
       done(undefined);
     });
@@ -200,13 +199,13 @@ export class IndexedDbLocalKitchenStore implements LocalKitchenStore {
     });
   }
   async get(scope: HubScope, id: string) {
-    return this.transaction<LocalTicketRecord | null>((store, done) => {
+    return this.transaction<LocalTicketRecord | null>('readonly', (store, done) => {
       const request = store.get(this.key(scope, id));
       request.onsuccess = () => done((request.result as { record: LocalTicketRecord } | undefined)?.record ?? null);
     });
   }
   async list(scope: HubScope) {
-    return this.transaction<LocalTicketRecord[]>((store, done) => {
+    return this.transaction<LocalTicketRecord[]>('readonly', (store, done) => {
       const request = store.index('scopeKey').getAll(this.scopeKey(scope));
       request.onsuccess = () => done((request.result as Array<{ record: LocalTicketRecord }>).map((row) => row.record));
     });
