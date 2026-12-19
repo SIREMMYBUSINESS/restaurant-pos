@@ -58,6 +58,10 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The legacy `tools` SDK package was removed from Google's repository.
+          # Install only the supported platform-tools package required by this build.
+          packages: platform-tools
 
       - name: Install JavaScript dependencies
         run: npm install
