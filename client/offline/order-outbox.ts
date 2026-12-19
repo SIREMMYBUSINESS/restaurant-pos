@@ -8,12 +8,7 @@ export type CreateOrderPayload = {
   order_type: 'dine_in' | 'takeaway' | 'delivery';
   dining_table_id?: string | null;
   notes?: string | null;
-  lines: Array<{
-    item_id: string;
-    quantity: number;
-    modifiers?: string[];
-    notes?: string | null;
-  }>;
+  lines: Array<{ item_id: string; quantity: number; modifiers?: string[]; notes?: string | null }>;
 };
 
 export type OutboxState = 'pending' | 'leased' | 'blocked' | 'succeeded';
@@ -38,11 +33,7 @@ export type OutboxOperation = {
   resultJson?: string;
 };
 
-export type SyncFailure = {
-  status: number | null;
-  message: string;
-  retryAfter?: string | null;
-};
+export type SyncFailure = { status: number | null; message: string; retryAfter?: string | null };
 
 const DB_NAME = 'restaurant-pos-offline';
 const DB_VERSION = 1;
@@ -60,31 +51,37 @@ function assertScope(scope: OrderScope): void {
     }
   }
 }
-
 function scopeKey(scope: OrderScope): string {
   return JSON.stringify([scope.businessId, scope.outletId, scope.deviceId]);
 }
-
 function operationKey(scope: OrderScope, operationId: string): string {
   return JSON.stringify([scope.businessId, scope.outletId, scope.deviceId, operationId]);
 }
-
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
 
-function requestResult<T>(request: IDBRequest<T>): Promise<T> {
+function transact<T>(
+  db: IDBDatabase,
+  mode: IDBTransactionMode,
+  work: (store: IDBObjectStore, setResult: (value: T) => void, fail: (error: Error) => void) => void,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = () => reject(request.error ?? new Error('IndexedDB request failed'));
-  });
-}
-
-function transactionDone(transaction: IDBTransaction): Promise<void> {
-  return new Promise((resolve, reject) => {
-    transaction.oncomplete = () => resolve();
-    transaction.onabort = () => reject(transaction.error ?? new Error('IndexedDB transaction aborted'));
-    transaction.onerror = () => reject(transaction.error ?? new Error('IndexedDB transaction failed'));
+    const tx = db.transaction(STORE, mode);
+    let result!: T;
+    let failure: Error | undefined;
+    tx.oncomplete = () => resolve(result);
+    tx.onabort = () => reject(failure ?? tx.error ?? new Error('IndexedDB transaction aborted'));
+    tx.onerror = () => reject(failure ?? tx.error ?? new Error('IndexedDB transaction failed'));
+    const fail = (error: Error) => {
+      failure = error;
+      tx.abort();
+    };
+    try {
+      work(tx.objectStore(STORE), (value) => { result = value; }, fail);
+    } catch (error) {
+      fail(error instanceof Error ? error : new Error('IndexedDB transaction failed'));
+    }
   });
 }
 
@@ -99,9 +96,7 @@ export function retryDelayMs(
     const retryAt = Number.isFinite(seconds) && retryAfter.trim() !== ''
       ? now + Math.max(0, seconds * 1_000)
       : Date.parse(retryAfter);
-    if (Number.isFinite(retryAt)) {
-      return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, retryAt - now));
-    }
+    if (Number.isFinite(retryAt)) return Math.min(MAX_RETRY_AFTER_MS, Math.max(0, retryAt - now));
   }
   const exponent = Math.min(20, Math.max(0, attempt - 1));
   const ceiling = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * (2 ** exponent));
@@ -142,7 +137,11 @@ export class IndexedDbOrderOutbox {
         store.createIndex('scopeKey', 'scopeKey', { unique: false });
       }
     };
-    this.database = await requestResult(request);
+    this.database = await new Promise<IDBDatabase>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error ?? new Error('could not open offline outbox'));
+      request.onblocked = () => reject(new Error('offline outbox upgrade is blocked by another tab'));
+    });
     this.database.onversionchange = () => {
       this.database?.close();
       this.database = undefined;
@@ -171,57 +170,51 @@ export class IndexedDbOrderOutbox {
     if (new TextEncoder().encode(payloadJson).byteLength > MAX_PAYLOAD_BYTES) {
       throw new RangeError('order payload exceeds the offline storage limit');
     }
-    const key = operationKey(scope, operationId);
     const operation: OutboxOperation = {
-      key, scopeKey: scopeKey(scope), scope: cloneJson(scope), operationId,
-      operationType: 'create_order', payloadJson, state: 'pending',
+      key: operationKey(scope, operationId), scopeKey: scopeKey(scope), scope: cloneJson(scope),
+      operationId, operationType: 'create_order', payloadJson, state: 'pending',
       createdAt: now, updatedAt: now, attemptCount: 0, nextAttemptAt: now,
     };
-    const tx = this.db().transaction(STORE, 'readwrite');
-    const store = tx.objectStore(STORE);
-    const existing = await requestResult(store.get(key)) as OutboxOperation | undefined;
-    if (existing) {
-      if (existing.payloadJson !== payloadJson) {
-        tx.abort();
-        await transactionDone(tx).catch(() => undefined);
-        throw new Error('operation ID already exists with a different payload');
-      }
-      await transactionDone(tx);
-      return existing;
-    }
-    store.add(operation);
-    await transactionDone(tx);
-    return operation;
+    return transact(this.db(), 'readwrite', (store, setResult, fail) => {
+      const request = store.get(operation.key);
+      request.onsuccess = () => {
+        const existing = request.result as OutboxOperation | undefined;
+        if (existing) {
+          if (existing.payloadJson !== payloadJson) return fail(new Error('operation ID already exists with a different payload'));
+          return setResult(existing);
+        }
+        store.add(operation);
+        setResult(operation);
+      };
+    });
   }
 
-  // A readwrite transaction makes claiming atomic across tabs/windows sharing this database.
+  // The readwrite transaction makes claiming atomic across tabs/windows sharing this database.
   async claimNext(scope: OrderScope, leaseToken: string, now = Date.now(), leaseMs = 30_000): Promise<OutboxOperation | null> {
     assertScope(scope);
     if (!leaseToken || leaseToken.length > 128 || !Number.isFinite(leaseMs) || leaseMs < 1_000) {
       throw new TypeError('lease token and lease duration are invalid');
     }
-    const tx = this.db().transaction(STORE, 'readwrite');
-    const done = transactionDone(tx);
-    const store = tx.objectStore(STORE);
-    const rows = await requestResult(store.index('scopeKey').getAll(scopeKey(scope))) as OutboxOperation[];
-    const candidate = rows
-      .filter((row) => (row.state === 'pending' && row.nextAttemptAt <= now) ||
-        (row.state === 'leased' && (row.leaseExpiresAt ?? 0) <= now))
-      .sort((a, b) => a.createdAt - b.createdAt || a.operationId.localeCompare(b.operationId))[0];
-    if (!candidate) {
-      await done;
-      return null;
-    }
-    const claimed: OutboxOperation = {
-      ...candidate, state: 'leased', leaseToken, leaseExpiresAt: now + leaseMs, updatedAt: now,
-    };
-    store.put(claimed);
-    await done;
-    return claimed;
+    return transact(this.db(), 'readwrite', (store, setResult) => {
+      const request = store.index('scopeKey').getAll(scopeKey(scope));
+      request.onsuccess = () => {
+        const rows = request.result as OutboxOperation[];
+        const candidate = rows
+          .filter((row) => (row.state === 'pending' && row.nextAttemptAt <= now) ||
+            (row.state === 'leased' && (row.leaseExpiresAt ?? 0) <= now))
+          .sort((a, b) => a.createdAt - b.createdAt || a.operationId.localeCompare(b.operationId))[0];
+        if (!candidate) return setResult(null);
+        const claimed: OutboxOperation = {
+          ...candidate, state: 'leased', leaseToken, leaseExpiresAt: now + leaseMs, updatedAt: now,
+        };
+        store.put(claimed);
+        setResult(claimed);
+      };
+    });
   }
 
   async markSucceeded(scope: OrderScope, operationId: string, leaseToken: string, result: unknown, now = Date.now()): Promise<void> {
-    await this.updateLeased(scope, operationId, leaseToken, now, (row) => ({
+    await this.updateLeased(scope, operationId, leaseToken, (row) => ({
       ...row, state: 'succeeded', updatedAt: now, resultJson: JSON.stringify(cloneJson(result)),
       leaseToken: undefined, leaseExpiresAt: undefined, lastError: undefined, blockReason: undefined,
     }));
@@ -232,7 +225,7 @@ export class IndexedDbOrderOutbox {
     now = Date.now(), random: () => number = Math.random,
   ): Promise<OutboxOperation> {
     let updated!: OutboxOperation;
-    await this.updateLeased(scope, operationId, leaseToken, now, (row) => {
+    await this.updateLeased(scope, operationId, leaseToken, (row) => {
       const classification = classifySyncFailure(failure);
       const attemptCount = row.attemptCount + 1;
       if (classification.action === 'block' || attemptCount >= MAX_ATTEMPTS) {
@@ -257,42 +250,42 @@ export class IndexedDbOrderOutbox {
 
   async unblock(scope: OrderScope, operationId: string, now = Date.now()): Promise<void> {
     assertScope(scope);
-    const tx = this.db().transaction(STORE, 'readwrite');
-    const done = transactionDone(tx);
-    const store = tx.objectStore(STORE);
-    const key = operationKey(scope, operationId);
-    const row = await requestResult(store.get(key)) as OutboxOperation | undefined;
-    if (!row) { tx.abort(); await done.catch(() => undefined); throw new Error('operation not found'); }
-    if (row.state !== 'blocked') { tx.abort(); await done.catch(() => undefined); throw new Error('only blocked operations can be resumed'); }
-    store.put({ ...row, state: 'pending', blockReason: undefined, nextAttemptAt: now, updatedAt: now });
-    await done;
+    await transact(this.db(), 'readwrite', (store, setResult, fail) => {
+      const request = store.get(operationKey(scope, operationId));
+      request.onsuccess = () => {
+        const row = request.result as OutboxOperation | undefined;
+        if (!row) return fail(new Error('operation not found'));
+        if (row.state !== 'blocked') return fail(new Error('only blocked operations can be resumed'));
+        store.put({ ...row, state: 'pending', blockReason: undefined, nextAttemptAt: now, updatedAt: now });
+        setResult(undefined);
+      };
+    });
   }
 
   async list(scope: OrderScope): Promise<OutboxOperation[]> {
     assertScope(scope);
-    const tx = this.db().transaction(STORE, 'readonly');
-    const done = transactionDone(tx);
-    const rows = await requestResult(tx.objectStore(STORE).index('scopeKey').getAll(scopeKey(scope))) as OutboxOperation[];
-    await done;
-    return rows.sort((a, b) => a.createdAt - b.createdAt || a.operationId.localeCompare(b.operationId));
+    return transact(this.db(), 'readonly', (store, setResult) => {
+      const request = store.index('scopeKey').getAll(scopeKey(scope));
+      request.onsuccess = () => setResult((request.result as OutboxOperation[])
+        .sort((a, b) => a.createdAt - b.createdAt || a.operationId.localeCompare(b.operationId)));
+    });
   }
 
   private async updateLeased(
-    scope: OrderScope, operationId: string, leaseToken: string, now: number,
+    scope: OrderScope, operationId: string, leaseToken: string,
     update: (row: OutboxOperation) => OutboxOperation,
   ): Promise<void> {
     assertScope(scope);
-    const tx = this.db().transaction(STORE, 'readwrite');
-    const done = transactionDone(tx);
-    const store = tx.objectStore(STORE);
-    const key = operationKey(scope, operationId);
-    const row = await requestResult(store.get(key)) as OutboxOperation | undefined;
-    if (!row || row.state !== 'leased' || row.leaseToken !== leaseToken) {
-      tx.abort();
-      await done.catch(() => undefined);
-      throw new Error('operation lease is no longer owned by this worker');
-    }
-    store.put(update(row));
-    await done;
+    await transact(this.db(), 'readwrite', (store, setResult, fail) => {
+      const request = store.get(operationKey(scope, operationId));
+      request.onsuccess = () => {
+        const row = request.result as OutboxOperation | undefined;
+        if (!row || row.state !== 'leased' || row.leaseToken !== leaseToken) {
+          return fail(new Error('operation lease is no longer owned by this worker'));
+        }
+        store.put(update(row));
+        setResult(undefined);
+      };
+    });
   }
 }
