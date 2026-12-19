@@ -10,7 +10,7 @@ export type AuthPrincipal = {
   role: 'owner' | 'manager' | 'cashier' | 'waiter' | 'kitchen';
   displayName: string;
 };
-type AuthEnv = { Bindings: AuthBindings; Variables: { principal: AuthPrincipal } };
+export type AuthEnv = { Bindings: AuthBindings; Variables: { principal: AuthPrincipal } };
 
 const PIN_ITERATIONS = 600_000;
 const MAX_FAILURES = 5;
@@ -130,7 +130,7 @@ export function registerAuthRoutes(app: Hono<AuthEnv>) {
   app.post('/auth/pin', async (c) => {
     const body = await c.req.json<{
       business_slug?: string; staff_user_id?: string; outlet_id?: string; pin?: string; device_label?: string;
-    }>().catch(() => ({}));
+    }>().catch(() => ({} as { business_slug?: string; staff_user_id?: string; outlet_id?: string; pin?: string; device_label?: string }));
     const slug = typeof body.business_slug === 'string' ? body.business_slug.trim().toLowerCase() : '';
     const staffId = typeof body.staff_user_id === 'string' ? body.staff_user_id.trim() : '';
     const outletId = typeof body.outlet_id === 'string' ? body.outlet_id.trim() : '';
