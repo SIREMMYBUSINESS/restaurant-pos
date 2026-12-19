@@ -17,7 +17,7 @@ browser.on('up', (service) => {
       host: service.host,
       address,
       port: service.port,
-      baseUrl: `${scheme}://${service.host.replace(/\\.$/, '')}:${service.port}`,
+      baseUrl: `${scheme}://${service.host.replace(/\.$/, '')}:${service.port}`,
       pairingPath: typeof txt.pairing === 'string' ? txt.pairing : '/v1/pair/exchange',
       version: typeof txt.version === 'string' ? txt.version : 'unknown',
     }) + '\n');
