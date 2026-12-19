@@ -302,6 +302,29 @@ def main() -> int:
       "UPDATE order_taxes SET tax_minor=140 WHERE business_id='biz-a' AND order_id='order-gm'")
     expect_integrity_error(connection,
       "DELETE FROM order_taxes WHERE business_id='biz-a' AND order_id='order-gm'")
+    expect_integrity_error(connection,
+      """INSERT INTO payments
+         (id,business_id,order_id,amount_minor,currency,method,status,provider,
+          provider_reference,idempotency_key,received_by,payment_method_code)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+      ("payment-gm-bad","biz-a","order-gm",1,"GMD","mobile_money","pending",
+       "modem_pay","WAVE-TXN-OTHER","payment-gm-bad-key","staff-a","wave"))
+    expect_integrity_error(connection,
+      """INSERT INTO payments
+         (id,business_id,order_id,amount_minor,currency,method,status,provider,
+          provider_reference,idempotency_key,received_by,payment_method_code)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+      ("payment-gm-duplicate","biz-a","order-gm",1,"GMD","mobile_money","pending",
+       "manual_reference","WAVE-TXN-9","payment-gm-duplicate-key","staff-a","wave"))
+    connection.execute(
+      """INSERT INTO receipt_issuances
+         (id,business_id,outlet_id,order_id,receipt_number,snapshot_json,
+          tax_mode_snapshot,currency_decimals_snapshot,tax_registration_number_snapshot,
+          tax_minor_snapshot,total_minor_snapshot,currency_snapshot)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+      ("receipt-gm","biz-a","out-gm","order-gm","GM-0001",
+       '{"tax_minor":143,"total_minor":1100,"tax_registration_number":"GRA-123"}',
+       "inclusive",2,"GRA-123",143,1100,"GMD"))
 
     violations = connection.execute("PRAGMA foreign_key_check").fetchall()
     assert not violations, f"Foreign-key violations: {violations}"
