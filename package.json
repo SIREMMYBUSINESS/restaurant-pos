@@ -10,10 +10,12 @@
     "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
     "typecheck:hub": "tsc -p tsconfig.hub.json --noEmit",
     "hub:start": "tsx hub/main.ts",
-    "hub:pair-code": "tsx hub/cli.ts pair-code"
+    "hub:pair-code": "tsx hub/cli.ts pair-code",
+    "hub:discover": "tsx hub/discover.ts"
   },
   "dependencies": {
-    "hono": "^4.7.2"
+    "hono": "^4.7.2",
+    "bonjour-service": "^1.3.0"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250321.0",
