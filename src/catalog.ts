@@ -90,8 +90,20 @@ export function registerCatalogRoutes(app: Hono<AuthEnv>) {
         JOIN modifier_groups g
           ON g.business_id = o.business_id AND g.id = o.group_id
         WHERE o.business_id = ? AND o.active = 1
+          AND EXISTS (
+            SELECT 1
+            FROM item_modifier_groups img
+            JOIN menu_items i
+              ON i.business_id = img.business_id AND i.id = img.item_id
+            JOIN menu_categories c
+              ON c.business_id = i.business_id AND c.id = i.category_id
+            WHERE img.business_id = o.business_id
+              AND img.modifier_group_id = o.group_id
+              AND i.active = 1 AND c.active = 1
+              AND (c.outlet_id IS NULL OR c.outlet_id = ?)
+          )
         ORDER BY o.group_id ASC, o.name COLLATE NOCASE ASC, o.id ASC`)
-        .bind(businessId).all<ModifierOptionRow>(),
+        .bind(businessId, outletId).all<ModifierOptionRow>(),
     ]);
 
     const categories = categoryResult.results ?? [];
