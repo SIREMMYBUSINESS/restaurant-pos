@@ -161,7 +161,7 @@ export function createLocalKitchenHttpServer(
         send(response, result.replayed ? 200 : 201, result, options.allowOrigin);
         return;
       }
-      const eventsMatch = /^\\/v1\\/kitchen\\/tickets\\/([^/]+)\\/events$/.exec(url.pathname);
+      const eventsMatch = /^\/v1\/kitchen\/tickets\/([^/]+)\/events$/.exec(url.pathname);
       if (request.method === 'GET' && eventsMatch) {
         const raw = url.searchParams.get('after_version') ?? '0';
         if (!/^(0|[1-9][0-9]*)$/.test(raw) || !Number.isSafeInteger(Number(raw))) {
