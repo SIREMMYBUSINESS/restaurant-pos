@@ -47,23 +47,22 @@ function makeApp(authenticated = true) {
     },
   };
   const app = new Hono<AuthEnv>();
-  app.use('*', async (c, next) => { c.env.DB = db as unknown as D1Database; await next(); });
   registerCatalogRoutes(app);
-  return { app, calls };
+  return { app, calls, env: { DB: db as unknown as D1Database } };
 }
 
 describe('outlet-scoped catalog API', () => {
   it('rejects requests without a valid staff session', async () => {
-    const { app } = makeApp(false);
-    const response = await app.request('/catalog');
+    const { app, env } = makeApp(false);
+    const response = await app.request('/catalog', {}, env);
     assert.equal(response.status, 401);
   });
 
   it('returns active catalog data and derives business/outlet scope from the session', async () => {
-    const { app, calls } = makeApp(true);
+    const { app, calls, env } = makeApp(true);
     const response = await app.request('/catalog', {
       headers: { Authorization: `Bearer ${'a'.repeat(64)}` },
-    });
+    }, env);
     assert.equal(response.status, 200);
     const body = await response.json() as {
       outlet_id: string; categories: Array<{ id: string }>;
