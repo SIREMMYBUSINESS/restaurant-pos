@@ -130,6 +130,9 @@ def main() -> int:
       """INSERT INTO pos_devices (id,business_id,outlet_id,staff_user_id,device_label)
          VALUES (?,?,?,?,?)""", ("device-wrong-outlet","biz-a","out-a2","staff-a","Wrong outlet"))
     connection.execute(
+      "INSERT INTO staff_outlet_access (business_id,staff_user_id,outlet_id) VALUES (?,?,?)",
+      ("biz-a","staff-c","out-a2"))
+    connection.execute(
       """INSERT INTO pos_devices (id,business_id,outlet_id,staff_user_id,device_label)
          VALUES (?,?,?,?,?)""", ("device-c","biz-a","out-a2","staff-c","Manager device"))
     connection.execute(
