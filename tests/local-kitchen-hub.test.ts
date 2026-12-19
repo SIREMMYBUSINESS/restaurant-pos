@@ -54,6 +54,36 @@ describe('local-first kitchen hub', () => {
     ), /stale_or_invalid_transition/);
   });
 
+  it('allows only one competing kitchen status transition at a given version', async () => {
+    const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
+    await hub.publish(identity, { localTicketId: UUID_A, orderOperationId: UUID_B, order });
+    const attempts = await Promise.allSettled([
+      hub.transition(
+        { ...identity, role: 'kitchen' },
+        { eventId: UUID_C, localTicketId: UUID_A, expectedVersion: 1, status: 'preparing', deviceId: 'kds-1', createdAt: 2 },
+      ),
+      hub.transition(
+        { ...identity, role: 'kitchen' },
+        { eventId: 'ad7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e', localTicketId: UUID_A, expectedVersion: 1, status: 'preparing', deviceId: 'kds-2', createdAt: 3 },
+      ),
+    ]);
+    assert.equal(attempts.filter((result) => result.status === 'fulfilled').length, 1);
+    assert.equal(attempts.filter((result) => result.status === 'rejected').length, 1);
+    assert.equal((await hub.list({ ...identity, role: 'kitchen' }))[0].version, 2);
+  });
+
+  it('links a local ticket to the cloud order without creating a second local ticket', async () => {
+    const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
+    await hub.publish(identity, { localTicketId: UUID_A, orderOperationId: UUID_B, order });
+    const reconciled = await hub.reconcile(identity, {
+      localTicketId: UUID_A, orderOperationId: UUID_B, cloudOrderId: 'cloud-order-1',
+      cloudTicketIds: ['cloud-ticket-kitchen', 'cloud-ticket-bar'],
+    });
+    assert.equal(reconciled.cloudOrderId, 'cloud-order-1');
+    assert.deepEqual(reconciled.cloudTicketIds, ['cloud-ticket-kitchen', 'cloud-ticket-bar']);
+    assert.equal((await hub.list({ ...identity, role: 'kitchen' })).length, 1);
+  });
+
   it('persists a ticket locally through LAN failure and delivers it once hub returns', async () => {
     const store = new IndexedDbLocalKitchenStore(`local-kds-${crypto.randomUUID()}`);
     await store.open();
