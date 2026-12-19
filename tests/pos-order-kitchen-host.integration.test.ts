@@ -39,7 +39,9 @@ function localKitchen(name: string) {
     async list() { return []; },
     async reconcile(input) { return hub.reconcile({ businessId:'biz', outletId:'outlet', deviceId:'waiter', role:'waiter' }, input); },
   };
-  return { store, coordinator: new LocalKitchenCoordinator({ businessId:'biz', outletId:'outlet' }, 'waiter', store, transport, () => 100, () => LOCAL) };
+  let idIndex = 0;
+  const ids = [LOCAL, EVENT];
+  return { store, coordinator: new LocalKitchenCoordinator({ businessId:'biz', outletId:'outlet' }, 'waiter', store, transport, () => 100, () => ids[idIndex++] ?? crypto.randomUUID()) };
 }
 
 function fakeFetch(options: { failFirstCloudReplay?: boolean } = {}) {
@@ -69,6 +71,18 @@ function fakeFetch(options: { failFirstCloudReplay?: boolean } = {}) {
 }
 
 describe('POS host order/local-kitchen lifecycle integration', () => {
+  it('creates only one local ticket when the same order operation races across tabs', async () => {
+    const local = localKitchen(`host-race-${crypto.randomUUID()}`);
+    await local.coordinator.open();
+    const [first, second] = await Promise.all([
+      local.coordinator.createDraft(OP, localOrder),
+      local.coordinator.createDraft(OP, localOrder),
+    ]);
+    assert.equal(first.ticket.localTicketId, second.ticket.localTicketId);
+    assert.equal((await local.store.list({ businessId:'biz', outletId:'outlet' })).length, 1);
+    local.coordinator.close();
+  });
+
   it('publishes a durable local ticket offline, then resolves and replays after cloud acceptance', async () => {
     const runtime = new Runtime();
     const local = localKitchen(`host-offline-${crypto.randomUUID()}`);
@@ -111,8 +125,8 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
     const runtime = new Runtime();
     runtime.setOnline(true);
     const dbName = `host-restart-${crypto.randomUUID()}`;
-    const outbox = new IndexedDbOrderOutbox(dbName);
-    const local = localKitchen(dbName);
+    const outbox = new IndexedDbOrderOutbox(`${dbName}-outbox`);
+    const local = localKitchen(`${dbName}-kitchen`);
     const firstFetch = fakeFetch({ failFirstCloudReplay:true });
     const createHost = (fetcher: typeof fetch) => new PosOrderKitchenHost({
       outbox, scope:{ businessId:'biz', outletId:'outlet', deviceId:'waiter' },

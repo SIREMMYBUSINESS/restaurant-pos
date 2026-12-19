@@ -104,6 +104,10 @@ export class PosOrderKitchenHost {
     const operation = await this.orderSync.saveDraft(payload, async (saved) => {
       await this.options.localKitchen.createDraft(saved.operationId, payload.local_kitchen_order!);
     });
+    if (operation.state === 'succeeded') {
+      const accepted = acceptedUpdate(operation);
+      if (accepted) await this.lifecycle.handleOrderSyncUpdate(accepted);
+    }
     return operation;
   }
 
