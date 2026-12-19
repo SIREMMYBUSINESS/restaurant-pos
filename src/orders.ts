@@ -307,7 +307,7 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
     if (!orderId || orderId.length > 128) return fail(c, 400, 'order id is invalid');
     const body = await c.req.json<{ amount_minor?: number; idempotency_key?: string; cash_collected?: boolean }>()
       .catch((): { amount_minor?: number; idempotency_key?: string; cash_collected?: boolean } => ({}));
-    if (body.cash_collected !== true || !Number.isSafeInteger(body.amount_minor) ||
+    if (!body || typeof body !== 'object' || body.cash_collected !== true || !Number.isSafeInteger(body.amount_minor) ||
         (body.amount_minor as number) < 1 || (body.amount_minor as number) > Number.MAX_SAFE_INTEGER ||
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(body.idempotency_key ?? '')) {
       return fail(c, 400, 'cash_collected, a positive amount_minor and UUID idempotency_key are required');
