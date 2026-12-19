@@ -19,3 +19,15 @@ CREATE TABLE kds_local_status_reconciliations (
 );
 CREATE INDEX idx_kds_local_reconcile_ticket
   ON kds_local_status_reconciliations(business_id, outlet_id, cloud_ticket_id, applied_at);
+
+CREATE TRIGGER kds_local_reconciliations_no_update
+BEFORE UPDATE ON kds_local_status_reconciliations
+BEGIN
+  SELECT RAISE(ABORT, 'KDS reconciliation ledger rows are immutable');
+END;
+
+CREATE TRIGGER kds_local_reconciliations_no_delete
+BEFORE DELETE ON kds_local_status_reconciliations
+BEGIN
+  SELECT RAISE(ABORT, 'KDS reconciliation ledger rows are immutable');
+END;
