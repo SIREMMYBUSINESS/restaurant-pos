@@ -6,7 +6,7 @@ import { FetchLocalKitchenTransport, IndexedDbLocalKitchenStore, LocalKitchenCoo
 import { PosOrderKitchenHost, createCloudKdsStatusReconciler, createCloudKdsTicketResolver } from './offline/pos-order-kitchen-host';
 import type { LocalKitchenOrder } from '../src/local-kitchen-hub';
 
-const css = \`
+const css = `
 :root{font-family:system-ui,sans-serif;color:#172554;background:#f8fafc}*{box-sizing:border-box}
 .pos{max-width:960px;margin:auto;padding:22px}.pos form,.pos section{display:grid;gap:12px}
 .pos label{display:grid;gap:5px;font-weight:600}.pos input,.pos select,.pos textarea{font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px}
@@ -15,7 +15,7 @@ const css = \`
 .pos-card{background:white;border:1px solid #cbd5e1;border-radius:10px;padding:12px}
 .pos-status{padding:12px;background:#e2e8f0;border-radius:8px}.pos-pending{background:#fffbeb;border:1px solid #f59e0b}
 .pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-\`;
+`;
 
 type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
 type Session = PosStaffSession;
