@@ -1,16 +1,13 @@
 import { Hono } from 'hono';
 import { MARKET_PACKS } from './markets';
+import { registerAuthRoutes, type AuthBindings } from './auth';
 
-type Bindings = {
-  DB: D1Database;
-};
-
+type Bindings = AuthBindings;
 const app = new Hono<{ Bindings: Bindings }>();
 
 app.get('/health', (c) => c.json({ status: 'ok', service: 'restaurant-pos-api' }));
 
-// Public, read-only metadata. Business and payment operations remain disabled until
-// authenticated tenant/outlet routes are implemented.
+// Public, read-only market metadata.
 app.get('/market-packs', (c) => c.json({ markets: Object.values(MARKET_PACKS) }));
 app.get('/market-packs/:countryCode', (c) => {
   const code = c.req.param('countryCode').toUpperCase();
@@ -19,12 +16,12 @@ app.get('/market-packs/:countryCode', (c) => {
   return c.json(pack);
 });
 
-app.get('/', (c) =>
-  c.json({
-    name: 'restaurant-pos-api',
-    status: 'scaffold',
-    message: 'Restaurant POS API foundation. Authenticated business routes are not enabled yet.',
-  }),
-);
+registerAuthRoutes(app);
+
+app.get('/', (c) => c.json({
+  name: 'restaurant-pos-api',
+  status: 'scaffold',
+  message: 'Staff PIN authentication is available; business and order routes remain gated.',
+}));
 
 export default app;
