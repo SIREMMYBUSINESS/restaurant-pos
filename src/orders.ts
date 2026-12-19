@@ -229,8 +229,9 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
           body.notes, p.staffUserId, outlet.tax_mode, tax.serviceChargeMinor, outlet.country_code,
           outlet.market_pack_version, outlet.tax_registration_number),
     ];
-    for (const line of prepared) {
-      const lineId = crypto.randomUUID();
+    const orderLineIds = prepared.map(() => crypto.randomUUID());
+    prepared.forEach((line, index) => {
+      const lineId = orderLineIds[index];
       statements.push(db.prepare(`INSERT INTO order_lines
         (id,business_id,order_id,item_id,item_name_snapshot,sku_snapshot,quantity,unit_price_minor,
          tax_rate_bps,line_total_minor,preparation_station,notes,tax_name_snapshot)
@@ -244,29 +245,27 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
           VALUES (?,?,?,?,?,?)`)
           .bind(crypto.randomUUID(), p.businessId, lineId, option.id, option.name, option.price_delta_minor));
       }
-    }
+    });
     for (const taxRow of tax.breakdown) {
       statements.push(db.prepare(`INSERT INTO order_taxes
         (business_id,order_id,tax_name_snapshot,rate_bps,taxable_net_minor,tax_minor)
         VALUES (?,?,?,?,?,?)`)
         .bind(p.businessId, orderId, taxRow.taxName, taxRow.rateBps, taxRow.taxableNetMinor, taxRow.taxMinor));
     }
-    const stationLines = new Map<string, Array<{ id: string; quantity: number }>>();
-    for (const line of prepared) {
+    const stationLines = new Map<string, Array<{ orderLineId: string; quantity: number }>>();
+    prepared.forEach((line, index) => {
       const station = line!.item.preparation_station;
       const group = stationLines.get(station) ?? [];
-      group.push({ id: crypto.randomUUID(), quantity: line!.quantity });
+      group.push({ orderLineId: orderLineIds[index], quantity: line!.quantity });
       stationLines.set(station, group);
-    }
-    let preparedIndex = 0;
+    });
     for (const [station, lines] of stationLines) {
       const ticketId = crypto.randomUUID();
       statements.push(db.prepare(`INSERT INTO kitchen_tickets(id,business_id,outlet_id,order_id,station,status)
         VALUES (?,?,?,?,?,'queued')`).bind(ticketId, p.businessId, p.outletId, orderId, station));
       for (const ticketLine of lines) {
-        const orderLine = prepared[preparedIndex++];
         statements.push(db.prepare(`INSERT INTO kitchen_ticket_lines(business_id,ticket_id,order_line_id,quantity)
-          VALUES (?,?,?,?)`).bind(p.businessId, ticketId, orderLine && statements.length ? '' : '', ticketLine.quantity));
+          VALUES (?,?,?,?)`).bind(p.businessId, ticketId, ticketLine.orderLineId, ticketLine.quantity));
       }
     }
     statements.push(db.prepare(`INSERT INTO audit_events
