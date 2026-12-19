@@ -269,7 +269,11 @@ describe('transactional order creation against migrated SQLite schema', () => {
     });
     await coordinator.start();
     const draft = await coordinator.saveDraft({
-      ...orderBody(),
+      order_type: 'takeaway',
+      lines: [
+        { item_id: 'item-kitchen', quantity: 1, modifiers: ['option-1'] },
+        { item_id: 'item-bar', quantity: 2 },
+      ],
       cash_payment: {
         amount_minor: 2200,
         collected: true,
