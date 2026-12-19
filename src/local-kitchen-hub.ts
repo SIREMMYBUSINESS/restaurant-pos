@@ -36,7 +36,7 @@ export interface LocalKitchenRepository {
   insertTicket(ticket: LocalKitchenTicket): Promise<void>;
   updateTicket(ticket: LocalKitchenTicket): Promise<void>;
   getEvent(scope: HubScope, eventId: string): Promise<KitchenStatusEvent | null>;
-  insertEvent(scope: HubScope, event: KitchenStatusEvent): Promise<void>;
+  applyTransition(scope: HubScope, event: KitchenStatusEvent, updated: LocalKitchenTicket): Promise<{ ticket: LocalKitchenTicket; replayed: boolean }>;
   listTickets(scope: HubScope): Promise<LocalKitchenTicket[]>;
 }
 
@@ -129,9 +129,7 @@ export class LocalKitchenHubService {
     }
     const event = { ...input, deviceId: identity.deviceId };
     const updated = { ...ticket, status: input.status, version: ticket.version + 1, updatedAt: this.now() };
-    await this.repository.insertEvent(scope, event);
-    await this.repository.updateTicket(updated);
-    return { ticket: updated, replayed: false };
+    return this.repository.applyTransition(scope, event, updated);
   }
 
   async list(identity: HubIdentity): Promise<LocalKitchenTicket[]> {
@@ -187,10 +185,23 @@ export class MemoryLocalKitchenRepository implements LocalKitchenRepository {
     const value = this.events.get(this.key(scope, id));
     return value ? structuredClone(value) : null;
   }
-  async insertEvent(scope: HubScope, event: KitchenStatusEvent) {
-    const key = this.key(scope, event.eventId);
-    if (this.events.has(key)) throw new Error('event_conflict');
-    this.events.set(key, structuredClone(event));
+  async applyTransition(scope: HubScope, event: KitchenStatusEvent, updated: LocalKitchenTicket) {
+    const eventKey = this.key(scope, event.eventId);
+    const ticketKey = this.key(scope, event.localTicketId);
+    const previous = this.events.get(eventKey);
+    if (previous) {
+      if (previous.localTicketId !== event.localTicketId || previous.status !== event.status ||
+          previous.expectedVersion !== event.expectedVersion) throw new Error('event_conflict');
+      const current = this.tickets.get(ticketKey);
+      if (!current) throw new Error('ticket_not_found');
+      return { ticket: structuredClone(current), replayed: true };
+    }
+    const current = this.tickets.get(ticketKey);
+    if (!current) throw new Error('ticket_not_found');
+    if (current.version !== event.expectedVersion) throw new Error('stale_or_invalid_transition');
+    this.events.set(eventKey, structuredClone(event));
+    this.tickets.set(ticketKey, structuredClone(updated));
+    return { ticket: structuredClone(updated), replayed: false };
   }
   async listTickets(scope: HubScope) {
     return [...this.tickets.values()].filter((ticket) => sameScope(ticket.scope, scope))
