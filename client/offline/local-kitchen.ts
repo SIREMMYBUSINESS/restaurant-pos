@@ -90,6 +90,9 @@ export class LocalKitchenCoordinator {
     private readonly uuid = () => crypto.randomUUID(),
   ) {}
 
+  async open(): Promise<void> { await this.store.open?.(); }
+  close(): void { this.store.close?.(); }
+
   async createDraft(orderOperationId: string, order: LocalKitchenOrder): Promise<LocalTicketRecord> {
     if (!UUID.test(orderOperationId)) throw new TypeError('order operation ID must be a UUID');
     const localTicketId = this.uuid();
