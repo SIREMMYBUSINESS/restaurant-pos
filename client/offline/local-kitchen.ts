@@ -143,11 +143,12 @@ export class LocalKitchenCoordinator {
     if (!record.ticket.cloudOrderId || !record.ticket.cloudTicketIds?.length) {
       throw new Error('local kitchen ticket is not linked to a cloud-accepted order');
     }
+    const cloudTicketIds = [...record.ticket.cloudTicketIds];
     for (const event of [...(record.pendingCloudEvents ?? [])]) {
       await reconciler.reconcile({
         event,
         orderOperationId: record.ticket.orderOperationId,
-        cloudTicketIds: record.ticket.cloudTicketIds,
+        cloudTicketIds,
       });
       record = {
         ...record,
