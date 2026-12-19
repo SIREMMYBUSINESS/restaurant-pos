@@ -45,11 +45,11 @@ def main() -> int:
     )
     connection.executemany(
         "INSERT INTO outlets (id,business_id,name,code) VALUES (?,?,?,?)",
-        [("out-a","biz-a","Outlet A","A"),("out-b","biz-b","Outlet B","B")],
+        [("out-a","biz-a","Outlet A","A"),("out-a2","biz-a","Outlet A2","A2"),("out-b","biz-b","Outlet B","B")],
     )
     connection.executemany(
         "INSERT INTO staff_users (id,business_id,display_name,role) VALUES (?,?,?,?)",
-        [("staff-a","biz-a","Staff A","owner"),("staff-b","biz-b","Staff B","owner")],
+        [("staff-a","biz-a","Staff A","owner"),("staff-c","biz-a","Staff C","manager"),("staff-b","biz-b","Staff B","owner")],
     )
     connection.execute(
         "INSERT INTO staff_outlet_access (business_id,staff_user_id,outlet_id) VALUES (?,?,?)",
@@ -205,10 +205,53 @@ def main() -> int:
          VALUES (?,?,?,?,?,?)""",
       ("shift-duplicate","biz-a","out-a","staff-a",0,"2026-01-01T09:00:00Z"))
 
+    # Ledger facts, receipts, audit history and sync identity cannot be rewritten.
+    expect_integrity_error(connection,
+      "UPDATE payments SET amount_minor=650 WHERE business_id='biz-a' AND id='payment-a'")
+    expect_integrity_error(connection,
+      "DELETE FROM payments WHERE business_id='biz-a' AND id='payment-a'")
+    expect_integrity_error(connection,
+      "UPDATE payment_events SET amount_minor=650 WHERE business_id='biz-a' AND id='event-a'")
+    expect_integrity_error(connection,
+      "DELETE FROM payment_events WHERE business_id='biz-a' AND id='event-a'")
+    expect_integrity_error(connection,
+      "UPDATE receipt_issuances SET snapshot_json='{}' WHERE business_id='biz-a' AND id='receipt-a'")
+    expect_integrity_error(connection,
+      "DELETE FROM receipt_issuances WHERE business_id='biz-a' AND id='receipt-a'")
+
+    # Refund processing is a one-way pending -> terminal transition.
+    connection.execute(
+      """INSERT INTO payment_refunds
+         (id,business_id,payment_id,amount_minor,status,idempotency_key,processed_by)
+         VALUES (?,?,?,?,?,?,?)""",
+      ("refund-pending","biz-a","payment-a",50,"pending","refund-pending","staff-a"))
+    connection.execute(
+      "UPDATE payment_refunds SET status='succeeded', processed_at='2026-01-01T10:00:00Z' "
+      "WHERE business_id='biz-a' AND id='refund-pending'")
+    expect_integrity_error(connection,
+      "UPDATE payment_refunds SET status='failed' WHERE business_id='biz-a' AND id='refund-pending'")
+
+    # A sync operation may complete once, but its identity and payload never change.
+    connection.execute(
+      "UPDATE sync_operations SET state='succeeded', result_json='{}', "
+      "completed_at='2026-01-01T10:00:00Z' WHERE business_id='biz-a' AND id='sync-a'")
+    expect_integrity_error(connection,
+      "UPDATE sync_operations SET payload_hash='different' WHERE business_id='biz-a' AND id='sync-a'")
+    expect_integrity_error(connection,
+      "DELETE FROM sync_operations WHERE business_id='biz-a' AND id='sync-a'")
+
+    # Relationship guards also apply to UPDATE, not only INSERT.
+    connection.execute(
+      """INSERT INTO shifts (id,business_id,outlet_id,opened_by,opening_cash_minor,opened_at)
+         VALUES (?,?,?,?,?,?)""",
+      ("shift-other","biz-a","out-a2","staff-c",0,"2026-01-01T09:00:00Z"))
+    expect_integrity_error(connection,
+      "UPDATE shift_orders SET shift_id='shift-other' WHERE business_id='biz-a' AND order_id='order-a'")
+
     violations = connection.execute("PRAGMA foreign_key_check").fetchall()
     assert not violations, f"Foreign-key violations: {violations}"
     print(f"Schema validation passed: {len(MIGRATIONS)} migrations applied; tenant, modifier,")
-    print("device/session, shift, KDS, delivery, receipt, payment/refund and paid-order guards passed.")
+    print("device/session, shift, KDS, delivery, receipt, payment/refund, ledger immutability and paid-order guards passed.")
     return 0
 
 
