@@ -5,7 +5,7 @@ const browser = bonjour.find({ type: 'rposhub', protocol: 'tcp' });
 const seen = new Set<string>();
 
 browser.on('up', (service) => {
-  const addresses = service.addresses.filter((address) => !address.includes(':'));
+  const addresses = (service.addresses ?? []).filter((address) => !address.includes(':'));
   const txt = service.txt ?? {};
   const scheme = txt.scheme === 'https' ? 'https' : 'http';
   for (const address of addresses) {
