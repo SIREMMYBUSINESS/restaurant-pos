@@ -10,6 +10,9 @@ import { registerOrderRoutes } from '../src/orders';
 import { registerKdsRoutes } from '../src/kds';
 import { IndexedDbOrderOutbox, type OrderScope } from '../client/offline/order-outbox';
 import { OrderSyncCoordinator, type OrderSyncRuntime } from '../client/offline/order-sync';
+import { IndexedDbLocalKitchenStore, LocalKitchenCoordinator, type LocalKitchenTransport } from '../client/offline/local-kitchen';
+import { PosOrderKitchenHost, createCloudKdsStatusReconciler, createCloudKdsTicketResolver } from '../client/offline/pos-order-kitchen-host';
+import { LocalKitchenHubService, MemoryLocalKitchenRepository, type LocalKitchenOrder } from '../src/local-kitchen-hub';
 import type { AuthEnv } from '../src/auth';
 
 // Run the real D1 SQL migrations against Node's SQLite engine, then expose the
