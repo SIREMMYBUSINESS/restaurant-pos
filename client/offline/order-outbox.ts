@@ -183,6 +183,7 @@ export class IndexedDbOrderOutbox {
     if (existing) {
       if (existing.payloadJson !== payloadJson) {
         tx.abort();
+        await transactionDone(tx).catch(() => undefined);
         throw new Error('operation ID already exists with a different payload');
       }
       await transactionDone(tx);
@@ -261,8 +262,8 @@ export class IndexedDbOrderOutbox {
     const store = tx.objectStore(STORE);
     const key = operationKey(scope, operationId);
     const row = await requestResult(store.get(key)) as OutboxOperation | undefined;
-    if (!row) { tx.abort(); throw new Error('operation not found'); }
-    if (row.state !== 'blocked') { tx.abort(); throw new Error('only blocked operations can be resumed'); }
+    if (!row) { tx.abort(); await done.catch(() => undefined); throw new Error('operation not found'); }
+    if (row.state !== 'blocked') { tx.abort(); await done.catch(() => undefined); throw new Error('only blocked operations can be resumed'); }
     store.put({ ...row, state: 'pending', blockReason: undefined, nextAttemptAt: now, updatedAt: now });
     await done;
   }
@@ -288,6 +289,7 @@ export class IndexedDbOrderOutbox {
     const row = await requestResult(store.get(key)) as OutboxOperation | undefined;
     if (!row || row.state !== 'leased' || row.leaseToken !== leaseToken) {
       tx.abort();
+      await done.catch(() => undefined);
       throw new Error('operation lease is no longer owned by this worker');
     }
     store.put(update(row));
