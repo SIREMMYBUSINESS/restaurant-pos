@@ -137,7 +137,7 @@ export function createLocalKitchenHttpServer(
         send(response, 200, options.pairing.rotate(match[1]), options.allowOrigin);
         return;
       }
-      const revokeMatch = /^\\/v1\\/devices\\/([^/]+)\\/revoke$/.exec(url.pathname);
+      const revokeMatch = /^\/v1\/devices\/([^/]+)\/revoke$/.exec(url.pathname);
       if (request.method === 'POST' && revokeMatch) {
         if (!options.pairing) {
           send(response, 503, { error: 'pairing_unavailable' }, options.allowOrigin);
