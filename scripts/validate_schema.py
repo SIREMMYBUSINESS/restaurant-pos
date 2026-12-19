@@ -151,6 +151,14 @@ def main() -> int:
       "SELECT revoked_at FROM auth_sessions WHERE business_id='biz-a' AND id='session-c'").fetchone()[0] is not None
     assert connection.execute(
       "SELECT revoked_at FROM pos_devices WHERE business_id='biz-a' AND id='device-c'").fetchone()[0] is not None
+    expect_integrity_error(connection,
+      "UPDATE auth_sessions SET revoked_at=NULL WHERE business_id='biz-a' AND id='session-c'")
+    expect_integrity_error(connection,
+      "UPDATE auth_sessions SET token_hash='replacement' WHERE business_id='biz-a' AND id='session-a'")
+    expect_integrity_error(connection,
+      "UPDATE pos_devices SET revoked_at=NULL WHERE business_id='biz-a' AND id='device-c'")
+    expect_integrity_error(connection,
+      "UPDATE pos_devices SET outlet_id='out-a' WHERE business_id='biz-a' AND id='device-a'")
 
     connection.execute(
       """INSERT INTO auth_login_attempts(attempt_key,failed_count,window_started_at)
