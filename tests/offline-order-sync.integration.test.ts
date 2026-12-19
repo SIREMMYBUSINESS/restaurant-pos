@@ -184,8 +184,9 @@ describe('offline order client integration against the real order route and SQLi
   it('blocks a server-side idempotency conflict without retrying it', async () => {
     const server = createServer(); databases.push(server.db);
     const operationId = '123e4567-e89b-42d3-a456-426614174000';
+    const box = makeOutbox();
     const client = new OrderSyncClient({
-      outbox: makeOutbox(), scope, endpoint: '/orders', getAccessToken: () => TOKEN,
+      outbox: box, scope, endpoint: '/orders', getAccessToken: () => TOKEN,
       isOnline: () => true,
       fetcher: (async (input, init) => server.app.request(String(input), init, server.env)) as typeof fetch,
     });
@@ -197,7 +198,7 @@ describe('offline order client integration against the real order route and SQLi
         lines: [{ item_id: 'item-1', quantity: 1, modifiers: [] }],
       }),
     }, server.env);
-    await client['options'].outbox.enqueue(scope, payload, Date.now(), operationId);
+    await box.enqueue(scope, payload, Date.now(), operationId);
     const processed = await client.drainAvailable();
     assert.equal(processed, 1);
     const row = (await client.listOperations())[0];
@@ -206,4 +207,4 @@ describe('offline order client integration against the real order route and SQLi
     assert.equal(await client.drainAvailable(), 0);
     assert.equal(Number(server.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
   });
-});});
+});
