@@ -97,7 +97,7 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
       fetcher, runtime,
     });
     await host.start();
-    const saved = await host.saveDraft({
+    await host.saveDraft({
       order_type:'takeaway', lines:[{ item_id:'rice', quantity:1 }],
       local_kitchen_order:localOrder,
     });
@@ -123,7 +123,6 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
 
   it('recovers an interrupted cloud acknowledgement after a host restart without duplicating the local ticket', async () => {
     const runtime = new Runtime();
-    runtime.setOnline(true);
     const dbName = `host-restart-${crypto.randomUUID()}`;
     const outbox = new IndexedDbOrderOutbox(`${dbName}-outbox`);
     const local = localKitchen(`${dbName}-kitchen`);
@@ -138,8 +137,9 @@ describe('POS host order/local-kitchen lifecycle integration', () => {
     });
     const host = createHost(firstFetch.fetcher);
     await host.start();
-    const saved = await host.saveDraft({ order_type:'takeaway', lines:[{ item_id:'rice', quantity:1 }], local_kitchen_order:localOrder });
+    await host.saveDraft({ order_type:'takeaway', lines:[{ item_id:'rice', quantity:1 }], local_kitchen_order:localOrder });
     await host.changeKitchenStatus(LOCAL, 'preparing');
+    runtime.setOnline(true);
     await host.syncNow();
     const rows = await local.store.list({ businessId:'biz', outletId:'outlet' });
     assert.equal(rows.length, 1);
