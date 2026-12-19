@@ -34,6 +34,16 @@ function assertRate(value: number, field: string): void {
   }
 }
 
+// BigInt avoids precision loss when a safe-integer amount is multiplied by basis points.
+function roundedRateAmount(amountMinor: number, rateBps: number, denominatorBps = 10000): number {
+  const numerator = BigInt(amountMinor) * BigInt(rateBps);
+  const denominator = BigInt(denominatorBps);
+  const rounded = (numerator + denominator / 2n) / denominator;
+  const result = Number(rounded);
+  if (!Number.isSafeInteger(result)) throw new RangeError("calculated amount exceeds safe integer range");
+  return result;
+}
+
 /** Calculate tax by rate/name group using integer minor units and one rounding per group. */
 export function calculateOrderTax(input: OrderTaxInput) {
   const serviceChargeBps = input.serviceChargeBps ?? 0;
@@ -55,7 +65,7 @@ export function calculateOrderTax(input: OrderTaxInput) {
     groups.set(key, group);
   }
 
-  const serviceChargeMinor = Math.round((subtotalMinor * serviceChargeBps) / 10000);
+  const serviceChargeMinor = roundedRateAmount(subtotalMinor, serviceChargeBps);
   if (!Number.isSafeInteger(serviceChargeMinor)) throw new RangeError("service charge exceeds safe integer range");
   if (serviceChargeMinor > 0 && input.serviceChargeTaxable) {
     const taxName = input.serviceChargeTaxName ?? "VAT";
@@ -68,13 +78,13 @@ export function calculateOrderTax(input: OrderTaxInput) {
   const breakdown: TaxBreakdown[] = [];
   let taxMinor = 0;
   for (const group of groups.values()) {
-    const numerator = group.grossMinor * group.rateBps;
     const denominator = input.taxMode === "inclusive" ? 10000 + group.rateBps : 10000;
-    const groupTaxMinor = Math.round(numerator / denominator);
+    const groupTaxMinor = roundedRateAmount(group.grossMinor, group.rateBps, denominator);
     const taxableNetMinor = input.taxMode === "inclusive"
       ? group.grossMinor - groupTaxMinor
       : group.grossMinor;
     taxMinor += groupTaxMinor;
+    if (!Number.isSafeInteger(taxMinor)) throw new RangeError("total tax exceeds safe integer range");
     breakdown.push({
       taxName: group.taxName,
       rateBps: group.rateBps,
