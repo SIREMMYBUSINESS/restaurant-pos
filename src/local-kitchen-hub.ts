@@ -99,8 +99,20 @@ export class LocalKitchenHubService {
       scope, sourceDeviceId: identity.deviceId, order: input.order, status: 'queued',
       version: 1, createdAt: timestamp, updatedAt: timestamp,
     };
-    await this.repository.insertTicket(ticket);
-    return { ticket, replayed: false };
+    try {
+      await this.repository.insertTicket(ticket);
+      return { ticket, replayed: false };
+    } catch (error) {
+      // A second waiter device may publish the same local ticket concurrently.
+      // Re-read after the durable unique-key conflict and treat an exact match
+      // as the same idempotent operation, not as a failed duplicate.
+      const raced = await this.repository.getTicket(scope, input.localTicketId);
+      if (raced && raced.orderOperationId === input.orderOperationId &&
+          JSON.stringify(raced.order) === JSON.stringify(input.order)) {
+        return { ticket: raced, replayed: true };
+      }
+      throw error;
+    }
   }
 
   async transition(identity: HubIdentity, input: KitchenStatusEvent): Promise<{
