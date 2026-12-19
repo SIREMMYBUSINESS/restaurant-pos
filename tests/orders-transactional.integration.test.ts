@@ -7,6 +7,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, it } from 'node:test';
 import { Hono } from 'hono';
 import { registerOrderRoutes } from '../src/orders';
+import { registerKdsRoutes } from '../src/kds';
 import { IndexedDbOrderOutbox, type OrderScope } from '../client/offline/order-outbox';
 import { OrderSyncCoordinator, type OrderSyncRuntime } from '../client/offline/order-sync';
 import type { AuthEnv } from '../src/auth';
@@ -99,6 +100,7 @@ function fixture(options: { taxMode?: 'inclusive' | 'exclusive'; taxRate?: numbe
     ['biz-1', 'item-kitchen', 'group-1']);
   const app = new Hono<AuthEnv>();
   registerOrderRoutes(app);
+  registerKdsRoutes(app);
   return { db, app, env: { DB: db as unknown as D1Database } };
 }
 
@@ -124,6 +126,83 @@ async function submit(f: ReturnType<typeof fixture>, body: Record<string, unknow
 
 afterEach(() => {
   while (fixtures.length) fixtures.pop()!.close();
+
+  it('reconciles local kitchen events idempotently across all cloud station tickets', async () => {
+    const f = fixture();
+    const accepted = await submit(f);
+    assert.equal(accepted.status, 201);
+    const order = await accepted.json() as { order_id: string };
+    const ticketIds = (f.db.raw.prepare('SELECT id FROM kitchen_tickets WHERE order_id=? ORDER BY id')
+      .all(order.order_id) as Array<{ id: string }>).map((row) => row.id);
+    assert.equal(ticketIds.length, 2);
+
+    f.db.raw.prepare("UPDATE staff_users SET role='kitchen' WHERE id='staff-1'").run();
+    const firstEvent = '8d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e';
+    const localTicketId = '9d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e';
+    const request = (eventId: string, status: string, expectedVersion: number) =>
+      f.app.request('/kds/reconcile-local-status', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+        body: JSON.stringify({
+          event_id: eventId, local_ticket_id: localTicketId, order_operation_id: OPERATION_ID,
+          expected_version: expectedVersion, status, cloud_ticket_ids: ticketIds,
+        }),
+      }, f.env);
+
+    const preparing = await request(firstEvent, 'preparing', 1);
+    assert.equal(preparing.status, 200);
+    assert.equal((await preparing.json() as { replayed: boolean }).replayed, false);
+    assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM kitchen_tickets WHERE order_id=? AND status='preparing'")
+      .get(order.order_id)?.n), 2);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kds_local_status_reconciliations WHERE event_id=?')
+      .get(firstEvent)?.n), 2);
+    assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='kds.local_status_reconciled'")
+      .get()?.n), 1);
+
+    const replay = await request(firstEvent, 'preparing', 1);
+    assert.equal(replay.status, 200);
+    assert.equal((await replay.json() as { replayed: boolean }).replayed, true);
+    const conflict = await request(firstEvent, 'ready', 2);
+    assert.equal(conflict.status, 409);
+
+    f.db.raw.prepare("UPDATE staff_users SET role='cashier' WHERE id='staff-1'").run();
+    const forbidden = await request('ad7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e', 'ready', 2);
+    assert.equal(forbidden.status, 403);
+    f.db.raw.prepare("UPDATE staff_users SET role='kitchen' WHERE id='staff-1'").run();
+    const ready = await request('ad7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e', 'ready', 2);
+    assert.equal(ready.status, 200);
+    f.db.raw.prepare("UPDATE staff_users SET role='waiter' WHERE id='staff-1'").run();
+    const served = await request('bd7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e', 'served', 3);
+    assert.equal(served.status, 200);
+    assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM kitchen_tickets WHERE order_id=? AND status='served'")
+      .get(order.order_id)?.n), 2);
+  });
+
+  it('does not partially advance cloud tickets when a station has diverged', async () => {
+    const f = fixture();
+    const accepted = await submit(f);
+    const order = await accepted.json() as { order_id: string };
+    const ticketIds = (f.db.raw.prepare('SELECT id FROM kitchen_tickets WHERE order_id=? ORDER BY id')
+      .all(order.order_id) as Array<{ id: string }>).map((row) => row.id);
+    f.db.raw.prepare("UPDATE kitchen_tickets SET status='preparing' WHERE id=?").run(ticketIds[0]);
+    f.db.raw.prepare("UPDATE staff_users SET role='kitchen' WHERE id='staff-1'").run();
+    const response = await f.app.request('/kds/reconcile-local-status', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        event_id: '8d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e',
+        local_ticket_id: '9d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e',
+        order_operation_id: OPERATION_ID, expected_version: 1, status: 'preparing',
+        cloud_ticket_ids: ticketIds,
+      }),
+    }, f.env);
+    assert.equal(response.status, 409);
+    const states = f.db.raw.prepare('SELECT status FROM kitchen_tickets WHERE order_id=? ORDER BY id')
+      .all(order.order_id) as Array<{ status: string }>;
+    assert.deepEqual(states.map((row) => row.status), ['preparing', 'queued']);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kds_local_status_reconciliations').get()?.n), 0);
+  });
+
 });
 
 describe('transactional order creation against migrated SQLite schema', () => {
