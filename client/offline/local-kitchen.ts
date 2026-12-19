@@ -7,6 +7,8 @@ export type LocalTicketRecord = {
   ticket: LocalKitchenTicket;
   delivery: LocalTicketDelivery;
   pendingEvents: KitchenStatusEvent[];
+  /** Events acknowledged by the LAN hub but not yet acknowledged by cloud KDS. */
+  pendingCloudEvents?: KitchenStatusEvent[];
 };
 export interface LocalKitchenStore {
   put(record: LocalTicketRecord): Promise<void>;
@@ -89,7 +91,7 @@ export class LocalKitchenCoordinator {
       localTicketId, orderOperationId, scope: this.scope, sourceDeviceId: this.deviceId,
       order, status: 'queued', version: 1, createdAt: timestamp, updatedAt: timestamp,
     };
-    const record: LocalTicketRecord = { ticket, delivery: 'pending_delivery', pendingEvents: [] };
+    const record: LocalTicketRecord = { ticket, delivery: 'pending_delivery', pendingEvents: [], pendingCloudEvents: [] };
     await this.store.put(record);
     try {
       const delivered = await this.transport.publish({ localTicketId, orderOperationId, order });
@@ -113,7 +115,11 @@ export class LocalKitchenCoordinator {
       status, deviceId: this.deviceId, createdAt: this.now(),
     };
     const updatedTicket = { ...record.ticket, status, version: record.ticket.version + 1, updatedAt: event.createdAt };
-    const updated: LocalTicketRecord = { ...record, ticket: updatedTicket, pendingEvents: [...record.pendingEvents, event] };
+    const updated: LocalTicketRecord = {
+      ...record, ticket: updatedTicket,
+      pendingEvents: [...record.pendingEvents, event],
+      pendingCloudEvents: [...(record.pendingCloudEvents ?? []), event],
+    };
     await this.store.update(updated);
     await this.syncRecord(updated);
     return (await this.store.get(this.scope, localTicketId)) ?? updated;
@@ -137,7 +143,7 @@ export class LocalKitchenCoordinator {
     if (!record.ticket.cloudOrderId || !record.ticket.cloudTicketIds?.length) {
       throw new Error('local kitchen ticket is not linked to a cloud-accepted order');
     }
-    for (const event of [...record.pendingEvents]) {
+    for (const event of [...(record.pendingCloudEvents ?? [])]) {
       await reconciler.reconcile({
         event,
         orderOperationId: record.ticket.orderOperationId,
@@ -145,7 +151,7 @@ export class LocalKitchenCoordinator {
       });
       record = {
         ...record,
-        pendingEvents: record.pendingEvents.filter((item) => item.eventId !== event.eventId),
+        pendingCloudEvents: (record.pendingCloudEvents ?? []).filter((item) => item.eventId !== event.eventId),
       };
       await this.store.update(record);
     }
