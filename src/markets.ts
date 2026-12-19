@@ -80,12 +80,13 @@ export function marketOutletDefaults(
 ) {
   const registrationNumber = taxRegistrationNumber?.trim() ?? "";
   const registered = taxRegistered && registrationNumber.length > 0;
+  const canCollect = !pack.tax.registrationRequiredToCollect || registered;
   return {
     currency: pack.currency,
     currencyDecimals: pack.currencyDecimals,
     taxMode: pack.tax.defaultMode,
     taxName: pack.tax.name,
-    defaultTaxRateBps: registered ? pack.tax.standardRateBps : 0,
+    defaultTaxRateBps: canCollect ? pack.tax.standardRateBps : 0,
     taxRegistered: registered,
     taxRegistrationNumber: registered ? registrationNumber : null,
   } as const;
