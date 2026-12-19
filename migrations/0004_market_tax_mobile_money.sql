@@ -24,6 +24,9 @@ ALTER TABLE outlets ADD COLUMN service_charge_taxable INTEGER NOT NULL DEFAULT 1
 
 -- Per-item rates already exist as tax_rate_bps. The label is snapshotted per sale line.
 ALTER TABLE menu_items ADD COLUMN tax_name TEXT NOT NULL DEFAULT 'Tax';
+-- NULL inherits the outlet default; an explicit zero is a valid zero-rated override.
+ALTER TABLE menu_items ADD COLUMN tax_rate_override_bps INTEGER
+  CHECK (tax_rate_override_bps IS NULL OR tax_rate_override_bps BETWEEN 0 AND 10000);
 ALTER TABLE order_lines ADD COLUMN tax_name_snapshot TEXT NOT NULL DEFAULT 'Tax';
 
 -- Order totals use subtotal + service charge - discount for inclusive tax,
