@@ -29,6 +29,8 @@ export class PosOrderKitchenHost {
   readonly lifecycle: OrderKitchenReconciliationLifecycle;
   private readonly pendingLifecycle = new Set<Promise<void>>();
   private started = false;
+  private eventPollTimer?: ReturnType<typeof setInterval>;
+  private eventPollInFlight = false;
 
   constructor(private readonly options: PosOrderKitchenHostOptions) {
     this.lifecycle = new OrderKitchenReconciliationLifecycle(
@@ -72,6 +74,7 @@ export class PosOrderKitchenHost {
     // Best-effort LAN delivery does not gate cloud sync. The durable local
     // ticket and queued events remain available if the hub is unreachable.
     await this.options.localKitchen.syncPending();
+    await this.options.localKitchen.importHubEvents();
     try { await this.lifecycle.resume(); }
     catch (error) { this.options.onLifecycleError?.(error); }
 
@@ -81,11 +84,14 @@ export class PosOrderKitchenHost {
       message: 'POS order and local kitchen storage restored.',
     });
     await this.orderSync.start();
+    this.eventPollTimer = setInterval(() => { void this.syncKitchenEvents().catch((error) => this.options.onLifecycleError?.(error)); }, 2000);
     await this.waitForLifecycle();
   }
 
   stop(): void {
     this.started = false;
+    if (this.eventPollTimer) clearInterval(this.eventPollTimer);
+    this.eventPollTimer = undefined;
     this.orderSync.stop();
     this.options.localKitchen.close();
     this.options.outbox.close();
@@ -106,9 +112,22 @@ export class PosOrderKitchenHost {
     return operation;
   }
 
+  /** Poll the LAN hub, persist cross-device events, and replay cloud-linked events. */
+  async syncKitchenEvents(): Promise<number> {
+    if (!this.started || this.eventPollInFlight) return 0;
+    this.eventPollInFlight = true;
+    try {
+      await this.options.localKitchen.syncPending();
+      const imported = await this.options.localKitchen.importHubEvents();
+      await this.lifecycle.resume();
+      return imported;
+    } finally { this.eventPollInFlight = false; }
+  }
+
   async syncNow(): Promise<void> {
     if (!this.started) throw new Error('POS order/kitchen host is not started');
     await this.orderSync.syncNow();
+    await this.syncKitchenEvents();
     await this.waitForLifecycle();
     await this.reconcileAcceptedOutboxOperations();
     try { await this.lifecycle.resume(); }
