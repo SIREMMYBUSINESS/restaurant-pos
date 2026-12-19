@@ -11,6 +11,8 @@ export type LocalTicketRecord = {
   pendingCloudEvents?: KitchenStatusEvent[];
 };
 export interface LocalKitchenStore {
+  open?(): Promise<void>;
+  close?(): void;
   put(record: LocalTicketRecord): Promise<void>;
   get(scope: HubScope, localTicketId: string): Promise<LocalTicketRecord | null>;
   list(scope: HubScope): Promise<LocalTicketRecord[]>;
