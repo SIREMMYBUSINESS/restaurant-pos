@@ -5,6 +5,7 @@ import { createLocalKitchenHttpServer } from './http-server';
 import { HubPairingService } from './pairing';
 import { SqliteLocalKitchenRepository } from './sqlite-repository';
 import { LocalKitchenHubService } from '../src/local-kitchen-hub';
+import { advertiseLocalHub } from './discovery';
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -54,12 +55,26 @@ server.on('error', (error) => {
   process.stderr.write(`local hub server error: ${error.message}\n`);
   process.exitCode = 1;
 });
+let advertisement: { close(): void } | undefined;
 server.listen(port, host, () => {
+  if (!isLoopback(host) && process.env.HUB_MDNS_ENABLED !== 'false') {
+    try {
+      advertisement = advertiseLocalHub({
+        port,
+        secure: !!tls,
+        name: process.env.HUB_MDNS_NAME || 'Restaurant POS Hub',
+      });
+      process.stdout.write('mDNS service advertised as _rposhub._tcp.local\\n');
+    } catch (error) {
+      process.stderr.write(`mDNS advertisement unavailable: ${error instanceof Error ? error.message : 'unknown error'}\\n`);
+    }
+  }
   process.stdout.write(`local kitchen hub listening on ${tls ? 'https' : 'http'}://${host}:${port}\n`);
   process.stdout.write(`database: ${databasePath}\n`);
 });
 
 function shutdown() {
+  advertisement?.close();
   server.close(() => {
     repository.close();
     pairing.close();
