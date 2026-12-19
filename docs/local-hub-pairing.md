@@ -53,7 +53,7 @@ Business/outlet/device identity is derived from the paired-device record. Reques
 
 ## Discovery and network
 
-Use a stable local DNS hostname (for example `pos-hub.local`) or a router DHCP reservation for the hub host. Do not hard-code the hub's changing IP in the POS client. mDNS advertisement and an in-app QR scanner are not included in this increment; manual hostname entry/pair-code exchange is the current bootstrap path. Ensure waiter and kitchen devices are on the same Wi-Fi/LAN and that client/AP isolation is disabled.
+On a LAN-bound start, the daemon advertises `_rposhub._tcp.local` over DNS-SD/mDNS (disable with `HUB_MDNS_ENABLED=false`). The TXT record contains only protocol version, scheme and endpoint paths—never tenant IDs or credentials. Run `npm run hub:discover` on a native/local companion environment to list discovered hubs; it prefers the advertised hostname so TLS certificate validation is preserved. Browser PWA clients can use the configured `.local` hostname or a manually entered endpoint because browsers do not expose general mDNS browsing APIs. Do not hard-code the hub's changing IP in the POS client. An in-app QR scanner is not included; manual hostname entry and one-time pairing-code exchange are the current browser bootstrap path. Ensure waiter and kitchen devices are on the same Wi-Fi/LAN and that client/AP isolation is disabled.
 
 ## Persistence and sale boundary
 
