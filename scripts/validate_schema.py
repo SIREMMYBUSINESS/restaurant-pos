@@ -32,7 +32,7 @@ def main() -> int:
         "order_line_modifiers", "payments", "audit_events", "pos_devices",
         "auth_sessions", "shifts", "shift_orders", "kitchen_tickets",
         "kitchen_ticket_lines", "delivery_fulfilments", "payment_events",
-        "payment_refunds", "sync_operations", "receipt_issuances", "order_taxes", "business_payment_methods",
+        "payment_refunds", "sync_operations", "receipt_issuances", "order_taxes", "business_payment_methods", "auth_login_attempts",
     }
     actual = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
@@ -125,6 +125,47 @@ def main() -> int:
          (id,business_id,staff_user_id,outlet_id,device_id,token_hash,expires_at)
          VALUES (?,?,?,?,?,?,?)""",
       ("session-a","biz-a","staff-a","out-a","device-a","hash-only","2099-01-01T00:00:00Z"))
+    # Device/session relationships are outlet-scoped and revocation is transitive.
+    expect_integrity_error(connection,
+      """INSERT INTO pos_devices (id,business_id,outlet_id,staff_user_id,device_label)
+         VALUES (?,?,?,?,?)""", ("device-wrong-outlet","biz-a","out-a2","staff-a","Wrong outlet"))
+    connection.execute(
+      "INSERT INTO staff_outlet_access (business_id,staff_user_id,outlet_id) VALUES (?,?,?)",
+      ("biz-a","staff-c","out-a2"))
+    connection.execute(
+      """INSERT INTO pos_devices (id,business_id,outlet_id,staff_user_id,device_label)
+         VALUES (?,?,?,?,?)""", ("device-c","biz-a","out-a2","staff-c","Manager device"))
+    connection.execute(
+      """INSERT INTO auth_sessions
+         (id,business_id,staff_user_id,outlet_id,device_id,token_hash,expires_at)
+         VALUES (?,?,?,?,?,?,?)""",
+      ("session-c","biz-a","staff-c","out-a2","device-c","hash-c","2099-01-01T00:00:00Z"))
+    expect_integrity_error(connection,
+      """INSERT INTO auth_sessions
+         (id,business_id,staff_user_id,outlet_id,device_id,token_hash,expires_at)
+         VALUES (?,?,?,?,?,?,?)""",
+      ("session-cross","biz-a","staff-a","out-a","device-c","hash-cross","2099-01-01T00:00:00Z"))
+    connection.execute(
+      "DELETE FROM staff_outlet_access WHERE business_id='biz-a' AND staff_user_id='staff-c' AND outlet_id='out-a2'")
+    assert connection.execute(
+      "SELECT revoked_at FROM auth_sessions WHERE business_id='biz-a' AND id='session-c'").fetchone()[0] is not None
+    assert connection.execute(
+      "SELECT revoked_at FROM pos_devices WHERE business_id='biz-a' AND id='device-c'").fetchone()[0] is not None
+    expect_integrity_error(connection,
+      "UPDATE auth_sessions SET revoked_at=NULL WHERE business_id='biz-a' AND id='session-c'")
+    expect_integrity_error(connection,
+      "UPDATE auth_sessions SET token_hash='replacement' WHERE business_id='biz-a' AND id='session-a'")
+    expect_integrity_error(connection,
+      "UPDATE pos_devices SET revoked_at=NULL WHERE business_id='biz-a' AND id='device-c'")
+    expect_integrity_error(connection,
+      "UPDATE pos_devices SET outlet_id='out-a' WHERE business_id='biz-a' AND id='device-a'")
+
+    connection.execute(
+      """INSERT INTO auth_login_attempts(attempt_key,failed_count,window_started_at)
+         VALUES (?,?,?)""", ("attempt-a", 5, "2026-01-01T00:00:00Z"))
+    assert connection.execute(
+      "SELECT failed_count FROM auth_login_attempts WHERE attempt_key='attempt-a'").fetchone()[0] == 5
+
     connection.execute(
       """INSERT INTO sync_operations
          (id,business_id,outlet_id,device_id,operation_id,operation_type,payload_hash)
