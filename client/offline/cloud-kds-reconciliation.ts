@@ -21,7 +21,7 @@ export class FetchCloudKitchenStatusReconciler implements CloudKitchenStatusReco
     if (!token) throw new Error('cloud_authentication_required');
     if (!input.cloudTicketIds.length) throw new Error('cloud_kitchen_ticket_mapping_required');
     const response = await this.fetcher(
-      `${this.options.apiBaseUrl.replace(/\\/+$/, '')}/kds/reconcile-local-status`,
+      new URL('/kds/reconcile-local-status', this.options.apiBaseUrl).toString(),
       {
         method: 'POST',
         headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
