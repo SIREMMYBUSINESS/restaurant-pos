@@ -78,6 +78,17 @@ CREATE UNIQUE INDEX uq_payment_provider_reference
 -- `provider` on payments stores the adapter key; `provider_reference` stores the provider/staff reference.
 ALTER TABLE payments ADD COLUMN payment_method_code TEXT;
 
+-- Once recorded, provider identity and reference are financial facts too.
+DROP TRIGGER IF EXISTS trg_recorded_payment_financial_fields_immutable;
+CREATE TRIGGER trg_recorded_payment_financial_fields_immutable
+BEFORE UPDATE OF business_id, id, order_id, amount_minor, currency, method,
+                 provider, provider_reference, payment_method_code,
+                 idempotency_key, received_by ON payments
+WHEN OLD.status = 'recorded'
+BEGIN
+  SELECT RAISE(ABORT, 'recorded payment financial fields are immutable');
+END;
+
 CREATE TRIGGER trg_payment_method_configuration_insert
 BEFORE INSERT ON payments
 WHEN NEW.payment_method_code IS NOT NULL
