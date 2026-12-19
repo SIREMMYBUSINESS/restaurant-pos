@@ -232,7 +232,10 @@ export class MemoryLocalKitchenRepository implements LocalKitchenRepository {
   }
   async listEvents(scope: HubScope, localTicketId: string, afterVersion: number) {
     if (!this.tickets.has(this.key(scope, localTicketId))) return [];
-    return [...this.events.values()].filter((event) => event.localTicketId === localTicketId && event.expectedVersion > afterVersion)
+    const prefix = `${scope.businessId}/${scope.outletId/`;
+    return [...this.events.entries()].filter(([key, event]) => key.startsWith(prefix) &&
+      event.localTicketId === localTicketId && event.expectedVersion > afterVersion)
+      .map(([, event]) => event)
       .sort((a, b) => a.expectedVersion - b.expectedVersion || a.eventId.localeCompare(b.eventId))
       .map((event) => structuredClone(event));
   }
