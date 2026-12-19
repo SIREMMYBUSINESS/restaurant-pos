@@ -45,11 +45,11 @@ def main() -> int:
     )
     connection.executemany(
         "INSERT INTO outlets (id,business_id,name,code) VALUES (?,?,?,?)",
-        [("out-a","biz-a","Outlet A","A"),("out-b","biz-b","Outlet B","B")],
+        [("out-a","biz-a","Outlet A","A"),("out-a2","biz-a","Outlet A2","A2"),("out-b","biz-b","Outlet B","B")],
     )
     connection.executemany(
         "INSERT INTO staff_users (id,business_id,display_name,role) VALUES (?,?,?,?)",
-        [("staff-a","biz-a","Staff A","owner"),("staff-b","biz-b","Staff B","owner")],
+        [("staff-a","biz-a","Staff A","owner"),("staff-c","biz-a","Staff C","manager"),("staff-b","biz-b","Staff B","owner")],
     )
     connection.execute(
         "INSERT INTO staff_outlet_access (business_id,staff_user_id,outlet_id) VALUES (?,?,?)",
@@ -244,7 +244,7 @@ def main() -> int:
     connection.execute(
       """INSERT INTO shifts (id,business_id,outlet_id,opened_by,opening_cash_minor,opened_at)
          VALUES (?,?,?,?,?,?)""",
-      ("shift-other","biz-a","out-a","staff-b",0,"2026-01-01T09:00:00Z"))
+      ("shift-other","biz-a","out-a2","staff-c",0,"2026-01-01T09:00:00Z"))
     expect_integrity_error(connection,
       "UPDATE shift_orders SET shift_id='shift-other' WHERE business_id='biz-a' AND order_id='order-a'")
 
