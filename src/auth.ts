@@ -85,7 +85,7 @@ async function recordFailure(db: D1Database, key: string, now: string) {
       locked_until=CASE WHEN
         (CASE WHEN julianday(excluded.updated_at)-julianday(auth_login_attempts.window_started_at) > (15.0/1440.0)
           THEN 1 ELSE auth_login_attempts.failed_count+1 END) >= ?
-        THEN datetime(excluded.updated_at, '+15 minutes') ELSE NULL END,
+        THEN strftime('%Y-%m-%dT%H:%M:%fZ', excluded.updated_at, '+15 minutes') ELSE NULL END,
       updated_at=excluded.updated_at`)
     .bind(key, now, now, MAX_FAILURES).run();
 }
@@ -114,8 +114,10 @@ async function authenticate(c: Context<AuthEnv>): Promise<AuthPrincipal | null> 
     businessId: row.business_id, staffUserId: row.staff_user_id, outletId: row.outlet_id,
     sessionId: row.session_id, deviceId: row.device_id, role: row.role, displayName: row.display_name,
   };
-  await c.env.DB.prepare(`UPDATE auth_sessions SET created_at=created_at WHERE business_id=? AND id=?`)
-    .bind(principal.businessId, principal.sessionId).run();
+  if (principal.deviceId) {
+    await c.env.DB.prepare('UPDATE pos_devices SET last_seen_at=? WHERE business_id=? AND id=? AND revoked_at IS NULL')
+      .bind(new Date().toISOString(), principal.businessId, principal.deviceId).run();
+  }
   return principal;
 }
 function requirePrincipal(c: Context<AuthEnv>, roles?: AuthPrincipal['role'][]) {
