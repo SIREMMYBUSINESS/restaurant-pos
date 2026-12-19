@@ -47,6 +47,40 @@ describe('transactional order API authorization and validation', () => {
     }, fixture.env);
     assert.equal(response.status, 403);
   });
+  it('rejects 99 order lines before exceeding the item lookup binding limit', async () => {
+    const fixture = appWithPrincipal('cashier');
+    const response = await fixture.app.request('/orders', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        operation_id: '7d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e',
+        order_type: 'takeaway',
+        lines: Array.from({ length: 99 }, (_, index) => ({
+          item_id: `item-${index}`, quantity: 1,
+        })),
+      }),
+    }, fixture.env);
+    assert.equal(response.status, 400);
+  });
+
+  it('rejects more than 99 distinct modifier options before the modifier lookup', async () => {
+    const fixture = appWithPrincipal('cashier');
+    const modifiers = Array.from({ length: 100 }, (_, index) => `modifier-${index}`);
+    const response = await fixture.app.request('/orders', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        operation_id: '7d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e',
+        order_type: 'takeaway',
+        lines: Array.from({ length: 4 }, (_, index) => ({
+          item_id: 'item-shared', quantity: 1,
+          modifiers: modifiers.slice(index * 25, (index + 1) * 25),
+        })),
+      }),
+    }, fixture.env);
+    assert.equal(response.status, 400);
+  });
+
   it('rejects malformed operation identifiers before any write', async () => {
     const fixture = appWithPrincipal('cashier');
     const response = await fixture.app.request('/orders', {
