@@ -248,6 +248,14 @@ def main() -> int:
     expect_integrity_error(connection,
       "UPDATE shift_orders SET shift_id='shift-other' WHERE business_id='biz-a' AND order_id='order-a'")
 
+    # A NULL item override inherits the outlet default; explicit zero is retained as zero-rated.
+    menu_tax_columns = {row[1] for row in connection.execute("PRAGMA table_info(menu_items)")}
+    assert "tax_rate_override_bps" in menu_tax_columns
+    connection.execute(
+      "UPDATE menu_items SET tax_rate_override_bps=0, tax_name='Zero-rated' WHERE business_id='biz-a' AND id='item-a'")
+    assert connection.execute(
+      "SELECT tax_rate_override_bps FROM menu_items WHERE business_id='biz-a' AND id='item-a'").fetchone()[0] == 0
+
     # Market configuration, inclusive-tax totals, rate breakdown and payment-method metadata.
     connection.execute(
       "UPDATE businesses SET country_code='GM', currency_decimals=2, market_pack_version='2026-12-01' WHERE id='biz-a'")
