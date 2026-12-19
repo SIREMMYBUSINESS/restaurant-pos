@@ -32,7 +32,7 @@ def main() -> int:
         "order_line_modifiers", "payments", "audit_events", "pos_devices",
         "auth_sessions", "shifts", "shift_orders", "kitchen_tickets",
         "kitchen_ticket_lines", "delivery_fulfilments", "payment_events",
-        "payment_refunds", "sync_operations", "receipt_issuances",
+        "payment_refunds", "sync_operations", "receipt_issuances", "order_taxes", "business_payment_methods",
     }
     actual = {row[0] for row in connection.execute(
         "SELECT name FROM sqlite_master WHERE type='table'"
@@ -247,6 +247,53 @@ def main() -> int:
       ("shift-other","biz-a","out-a2","staff-c",0,"2026-01-01T09:00:00Z"))
     expect_integrity_error(connection,
       "UPDATE shift_orders SET shift_id='shift-other' WHERE business_id='biz-a' AND order_id='order-a'")
+
+    # Market configuration, inclusive-tax totals, rate breakdown and payment-method metadata.
+    connection.execute(
+      "UPDATE businesses SET country_code='GM', currency_decimals=2, market_pack_version='2026-12-01' WHERE id='biz-a'")
+    connection.execute(
+      """INSERT INTO outlets (id,business_id,name,code,currency,tax_mode,default_tax_rate_bps,
+                             tax_name,tax_registered,tax_registration_number,service_charge_bps,service_charge_taxable)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+      ("out-gm","biz-a","Gambia Outlet","GM","GMD","inclusive",1500,"VAT",1,"GRA-123",1000,1))
+    connection.execute(
+      """INSERT INTO business_payment_methods
+         (id,business_id,code,label,kind,adapter_key) VALUES (?,?,?,?,?,?)""",
+      ("method-wave","biz-a","wave","Wave","mobile_money","manual_reference"))
+    expect_integrity_error(connection,
+      """INSERT INTO business_payment_methods
+         (id,business_id,code,label,kind,adapter_key) VALUES (?,?,?,?,?,?)""",
+      ("method-cross","biz-missing","wave","Wave","mobile_money","manual_reference"))
+
+    inclusive_order_sql = """INSERT INTO orders
+      (id,business_id,outlet_id,client_uuid,order_number,order_type,currency,
+       subtotal_minor,tax_minor,discount_minor,total_minor,created_by,
+       tax_mode,service_charge_minor,market_country_code_snapshot,tax_registration_number_snapshot)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)"""
+    connection.execute(inclusive_order_sql,
+      ("order-gm","biz-a","out-gm","client-gm","GM-001","takeaway","GMD",
+       1000,143,0,1100,"staff-a","inclusive",100,"GM","GRA-123"))
+    expect_integrity_error(connection, inclusive_order_sql,
+      ("order-gm-bad","biz-a","out-gm","client-gm-bad","GM-002","takeaway","GMD",
+       1000,143,0,1243,"staff-a","inclusive",100,"GM","GRA-123"))
+    connection.execute(
+      """INSERT INTO order_taxes
+         (business_id,order_id,tax_name_snapshot,rate_bps,taxable_net_minor,tax_minor)
+         VALUES (?,?,?,?,?,?)""",
+      ("biz-a","order-gm","VAT",1500,957,143))
+    connection.execute(
+      """INSERT INTO payments
+         (id,business_id,order_id,amount_minor,currency,method,status,provider,
+          provider_reference,idempotency_key,received_by,payment_method_code)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+      ("payment-gm","biz-a","order-gm",500,"GMD","mobile_money","recorded",
+       "manual_reference","WAVE-TXN-9","payment-gm-key","staff-a","wave"))
+    expect_integrity_error(connection,
+      "UPDATE orders SET tax_mode='exclusive' WHERE business_id='biz-a' AND id='order-gm'")
+    expect_integrity_error(connection,
+      "UPDATE order_taxes SET tax_minor=140 WHERE business_id='biz-a' AND order_id='order-gm'")
+    expect_integrity_error(connection,
+      "DELETE FROM order_taxes WHERE business_id='biz-a' AND order_id='order-gm'")
 
     violations = connection.execute("PRAGMA foreign_key_check").fetchall()
     assert not violations, f"Foreign-key violations: {violations}"
