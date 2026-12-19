@@ -1,0 +1,9 @@
+name = "restaurant-pos-api"
+main = "src/index.ts"
+compatibility_date = "2025-03-21"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "restaurant-pos"
+database_id = "REPLACE_WITH_LOCAL_OR_STAGING_DATABASE_ID"
+migrations_dir = "migrations"
