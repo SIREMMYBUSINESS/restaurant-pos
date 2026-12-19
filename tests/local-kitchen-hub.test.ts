@@ -49,7 +49,7 @@ describe('local-first kitchen hub', () => {
     );
     assert.equal(replay.replayed, true);
     await assert.rejects(() => hub.transition(
-      { ...identity, role: 'waiter' },
+      { ...identity, role: 'kitchen' },
       { eventId: 'ad7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e', localTicketId: UUID_A, expectedVersion: 1, status: 'ready', deviceId: 'waiter-tablet', createdAt: 3 },
     ), /stale_or_invalid_transition/);
   });
