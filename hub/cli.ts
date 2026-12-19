@@ -1,3 +1,4 @@
+import QRCode from 'qrcode';
 import { mkdir } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { HubPairingService, type PairingRole } from './pairing';
@@ -30,7 +31,8 @@ async function main() {
     const code = pairing.createPairingCode({ businessId, outletId }, role, label);
     process.stdout.write('ONE-TIME LOCAL HUB PAIRING CODE (share only with the device being paired):\n');
     process.stdout.write(`${code.code}\n`);
-    process.stdout.write(`role: ${code.role}; device: ${code.deviceLabel}; expires: ${code.expiresAt}\n`);
+    process.stdout.write(await QRCode.toString(code.code, { type: 'terminal', small: true, errorCorrectionLevel: 'M' }));
+    process.stdout.write(`\nrole: ${code.role}; device: ${code.deviceLabel}; expires: ${code.expiresAt}\n`);
   } finally {
     pairing.close();
   }
