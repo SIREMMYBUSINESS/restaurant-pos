@@ -132,11 +132,14 @@ describe('offline order client integration against the real order route and SQLi
     const server = createServer(); databases.push(server.db);
     let online = true;
     let requests = 0;
+    const sentOperationIds: string[] = [];
     const client = new OrderSyncClient({
       outbox: makeOutbox(), scope, endpoint: '/orders', getAccessToken: () => TOKEN,
       isOnline: () => online,
       fetcher: (async (input, init) => {
         requests++;
+        assert.equal(new Headers(init?.headers).get('authorization'), `Bearer ${TOKEN}`);
+        sentOperationIds.push((JSON.parse(String(init?.body)) as { operation_id: string }).operation_id);
         const response = await server.app.request(String(input), init, server.env);
         if (requests === 1) {
           assert.equal(response.status, 201);
@@ -172,6 +175,7 @@ describe('offline order client integration against the real order route and SQLi
 
     const rows = await client.listOperations();
     assert.equal(requests, 2);
+    assert.equal(sentOperationIds[0], sentOperationIds[1], 'reconnect must reuse the same idempotency key');
     assert.equal(rows[0].state, 'succeeded');
     const result = JSON.parse(rows[0].resultJson!) as { order_id: string; replayed: boolean };
     assert.equal(result.replayed, true);
