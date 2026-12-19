@@ -1,87 +1,205 @@
 import { CapacitorNativeSecureStorageBridge } from './native-secure-storage';
-import { DevicePairingClient, NativeDeviceCredentialStore, mountDevicePairingScreen } from './device-pairing';
+import { DevicePairingClient, NativeDeviceCredentialStore, mountDevicePairingScreen, type PairedDevice } from './device-pairing';
+import { loginPosStaff, type PosStaffSession } from './pos-session';
+import { IndexedDbOrderOutbox } from './offline/order-outbox';
+import { FetchLocalKitchenTransport, IndexedDbLocalKitchenStore, LocalKitchenCoordinator } from './offline/local-kitchen';
+import { PosOrderKitchenHost, createCloudKdsStatusReconciler, createCloudKdsTicketResolver } from './offline/pos-order-kitchen-host';
+import type { KitchenStatus, LocalKitchenOrder } from '../src/local-kitchen-hub';
 
-const styles = `
-:root { color-scheme: light; font-family: system-ui, sans-serif; color: #172554; background: #f8fafc; }
-* { box-sizing: border-box; }
-body { margin: 0; }
-.pos-shell { max-width: 760px; margin: 0 auto; padding: 24px; }
-.pos-shell header { border-bottom: 1px solid #cbd5e1; margin-bottom: 24px; padding-bottom: 16px; }
-.pos-shell h1 { margin: 0 0 6px; font-size: 1.5rem; }
-.pos-shell p { line-height: 1.5; }
-.pos-device-pairing { display: grid; gap: 16px; }
-.pos-device-pairing label { display: grid; gap: 6px; font-weight: 600; }
-.pos-device-pairing input { width: 100%; padding: 12px; border: 1px solid #94a3b8; border-radius: 8px; font: inherit; }
-.pos-pairing-actions { display: flex; flex-wrap: wrap; gap: 10px; }
-.pos-pairing-actions button { padding: 11px 16px; border: 0; border-radius: 8px; background: #172554; color: white; font: inherit; cursor: pointer; }
-.pos-device-pairing video { width: 100%; max-width: 420px; border-radius: 12px; }
-.pos-notice { padding: 14px; border: 1px solid #f59e0b; border-radius: 8px; background: #fffbeb; }
+const css = `
+:root{font-family:system-ui,sans-serif;color:#172554;background:#f8fafc}*{box-sizing:border-box}
+.pos{max-width:960px;margin:auto;padding:22px}.pos form,.pos section{display:grid;gap:12px}
+.pos label{display:grid;gap:5px;font-weight:600}.pos input,.pos select,.pos textarea{font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px}
+.pos button{font:inherit;padding:10px 14px;border:0;border-radius:8px;background:#172554;color:white;cursor:pointer}
+.pos button:disabled{opacity:.5}.pos-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
+.pos-card{background:white;border:1px solid #cbd5e1;border-radius:10px;padding:12px}
+.pos-status{padding:12px;background:#e2e8f0;border-radius:8px}.pos-pending{background:#fffbeb;border:1px solid #f59e0b}
+.pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 `;
 
+type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
+type Session = PosStaffSession;
+type Host = PosOrderKitchenHost;
+
 export function mountPosApplication(root: HTMLElement): () => void {
-  const style = root.ownerDocument.createElement('style');
-  style.textContent = styles;
-  const shell = root.ownerDocument.createElement('div');
-  shell.className = 'pos-shell';
-  const header = root.ownerDocument.createElement('header');
-  const heading = root.ownerDocument.createElement('h1');
-  heading.textContent = 'Restaurant POS';
-  const subtitle = root.ownerDocument.createElement('p');
-  subtitle.textContent = 'Device setup · Local kitchen hub';
-  header.append(heading, subtitle);
-  const content = root.ownerDocument.createElement('section');
-  shell.append(header, content);
-  root.replaceChildren(style, shell);
-
-  if (!CapacitorNativeSecureStorageBridge.isAvailable()) {
-    const notice = root.ownerDocument.createElement('div');
-    notice.className = 'pos-notice';
-    notice.setAttribute('role', 'status');
-    notice.textContent = 'Device pairing is unavailable in a browser. This browser build does not persist hub credentials. Open the installed Android or iOS app with native secure storage enabled to pair this device.';
-    content.replaceChildren(notice);
-    return () => root.replaceChildren();
-  }
-
-  const form = root.ownerDocument.createElement('form');
-  form.className = 'pos-device-pairing';
-  form.innerHTML = `
-    <h2>Connect to your restaurant hub</h2>
-    <p>Enter the HTTPS hub address advertised on your restaurant LAN. Use the hub hostname, not a fixed DHCP address.</p>
-    <label>Hub address <input name="hubUrl" type="url" required placeholder="https://restaurant-hub.local:4318" autocomplete="url"></label>
-    <button type="submit">Continue to device pairing</button>
-    <p role="status" aria-live="polite"></p>
-  `;
-  content.replaceChildren(form);
-  const status = form.querySelector<HTMLElement>('[role="status"]')!;
-  let disposePairing: (() => void) | undefined;
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
-    const value = new FormData(form).get('hubUrl');
-    if (typeof value !== 'string') return;
-    try {
-      const url = new URL(value.trim());
-      if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
-        throw new Error('Enter an HTTPS hub URL without credentials, query or fragment.');
-      }
-      const client = new DevicePairingClient({
-        hubUrl: url.toString(),
-        credentials: new NativeDeviceCredentialStore(new CapacitorNativeSecureStorageBridge()),
-      });
-      disposePairing?.();
-      const pairingRoot = root.ownerDocument.createElement('div');
-      content.replaceChildren(pairingRoot);
-      disposePairing = mountDevicePairingScreen(pairingRoot, {
-        client,
-        onPaired: () => { subtitle.textContent = 'Device setup · Paired'; },
-      });
-    } catch (error) {
-      status.textContent = error instanceof Error ? error.message : 'Unable to start pairing.';
+  const doc=root.ownerDocument;
+  const style=doc.createElement('style'); style.textContent=css;
+  const app=doc.createElement('main'); app.className='pos';
+  const heading=doc.createElement('h1'); heading.textContent='Restaurant POS';
+  const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
+  let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
+  let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
+  let menu:MenuItem[]=[];
+  const cart=new Map<string,number>();
+  const cleanup=()=>{disposed=true;host?.stop();root.replaceChildren();};
+  const status=(parent:HTMLElement,message:string, pending=false)=>{
+    const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
+    node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
+  };
+  const input=(form:HTMLElement,labelText:string,name:string,type='text')=>{
+    const label=doc.createElement('label');label.textContent=labelText;
+    const control=doc.createElement('input');control.name=name;control.type=type;control.required=true;label.append(control);form.append(label);return control;
+  };
+  const renderPairing=()=>{
+    if(!CapacitorNativeSecureStorageBridge.isAvailable()){
+      content.replaceChildren();status(content,'Pairing and staff sign-in require the installed Android or iOS app with native secure storage. Browser storage is not used for bearer credentials.');return;
     }
+    const form=doc.createElement('form');form.append(Object.assign(doc.createElement('h2'),{textContent:'Pair this POS device'}));
+    const address=input(form,'Restaurant hub HTTPS address','hub','url');address.placeholder='https://restaurant-hub.local:4318';
+    const pair=doc.createElement('button');pair.textContent='Continue to secure pairing';form.append(pair);
+    const message=status(form,'Use the owner-issued one-time pairing code.');
+    form.addEventListener('submit',event=>{
+      event.preventDefault();
+      try{
+        const url=new URL(address.value.trim());
+        if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash)throw new Error('Use an HTTPS hub URL without credentials, query or fragment.');
+        hubUrl=url.toString();
+        pairing=new DevicePairingClient({hubUrl,credentials:new NativeDeviceCredentialStore(new CapacitorNativeSecureStorageBridge())});
+        const panel=doc.createElement('div');content.replaceChildren(panel);
+        mountDevicePairingScreen(panel,{client:pairing,onPaired:device=>{paired=device;renderLogin();}});
+      }catch(error){message.textContent=error instanceof Error?error.message:'Invalid hub address.';}
+    });
+    content.replaceChildren(form);
   };
-  form.addEventListener('submit', submit);
-  return () => {
-    disposePairing?.();
-    form.removeEventListener('submit', submit);
-    root.replaceChildren();
+  const renderLogin=()=>{
+    if(!paired||!pairing)return;
+    const form=doc.createElement('form');form.append(Object.assign(doc.createElement('h2'),{textContent:'Staff sign in'}));
+    const api=input(form,'POS API base URL','api','url');api.placeholder='https://pos-api.example.com';
+    const slug=input(form,'Business slug','slug');
+    const staff=input(form,'Staff user ID','staff');
+    const outlet=input(form,'Outlet ID','outlet');outlet.value=paired.outletId;
+    const pin=input(form,'Staff PIN (6–12 digits)','pin','password');pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;
+    const label=input(form,'Device label','device');label.value=paired.deviceLabel;
+    const submit=doc.createElement('button');submit.textContent='Sign in and open orders';form.append(submit);
+    const message=status(form,'Session scope must match the paired hub business and outlet.');
+    form.addEventListener('submit',async event=>{
+      event.preventDefault();submit.disabled=true;
+      try{
+        apiBaseUrl=api.value.trim();
+        const loggedIn=await loginPosStaff({apiBaseUrl,businessSlug:slug.value,staffUserId:staff.value,outletId:outlet.value,pin:pin.value,deviceLabel:label.value});
+        pin.value='';
+        if(loggedIn.businessId!==paired!.businessId||loggedIn.outletId!==paired!.outletId||loggedIn.role!==paired!.role)
+          throw new Error('Staff session and paired hub device must match business, outlet and role.');
+        session=loggedIn;await openWorkspace();
+      }catch(error){message.textContent=error instanceof Error?error.message:'Staff sign-in failed.';}
+      finally{submit.disabled=false;}
+    });
+    content.replaceChildren(form);
   };
+  const openWorkspace=async()=>{
+    if(!session||!paired||!pairing)throw new Error('paired device and authenticated staff session required');
+    const getHubToken=async()=> (await pairing!.credential(paired!.deviceId))?.token??null;
+    const localKitchen=new LocalKitchenCoordinator(
+      {businessId:session.businessId,outletId:session.outletId},paired.deviceId,
+      new IndexedDbLocalKitchenStore(),new FetchLocalKitchenTransport(hubUrl,getHubToken),
+    );
+    const getAccessToken=()=>session?.token??null;
+    host=new PosOrderKitchenHost({
+      outbox:new IndexedDbOrderOutbox(),
+      scope:{businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId},
+      apiBaseUrl,getAccessToken,localKitchen,
+      resolveCloudTicketIds:createCloudKdsTicketResolver({apiBaseUrl,getAccessToken}),
+      cloudStatus:createCloudKdsStatusReconciler({apiBaseUrl,getAccessToken}),
+      onLifecycleError:error=>console.error('Kitchen/cloud reconciliation remains queued',error),
+    });
+    await host.start();
+    const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
+    if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
+    const data=await response.json() as {items?:MenuItem[]};
+    menu=Array.isArray(data.items)?data.items:[];
+    renderOrders();
+  };
+  const renderOrders=()=>{
+    if(!session||!host)return;
+    const panel=doc.createElement('section');
+    const top=doc.createElement('div');top.className='pos-row';
+    const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
+    const logout=doc.createElement('button');logout.textContent='End session';
+    logout.addEventListener('click',async()=>{
+      const token=session?.token;host?.stop();host=undefined;
+      try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
+      session=undefined;cart.clear();renderLogin();
+    });
+    top.append(who,logout);panel.append(top);
+    const state=status(panel,'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.');
+    if(session.role==='kitchen'){
+      const list=doc.createElement('div');list.className='pos-grid';
+      const refresh=async()=>{
+        list.replaceChildren();
+        const token=await pairing!.credential(paired!.deviceId);
+        if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
+        const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+        try{
+          const tickets=await transport.list();
+          for(const ticket of tickets){
+            const card=doc.createElement('article');card.className='pos-card';
+            const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
+            for(const line of ticket.order.lines){const p=doc.createElement('p');p.textContent=line.quantity+' × '+line.name;card.append(p);}
+            const next:KitchenStatus|null=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
+            if(next){
+              const action=doc.createElement('button');action.textContent=next==='preparing'?'Start preparing':next==='ready'?'Mark ready':'Mark served';
+              action.addEventListener('click',async()=>{
+                action.disabled=true;
+                try{
+                  const event={eventId:crypto.randomUUID(),localTicketId:ticket.localTicketId,expectedVersion:ticket.version,status:next,deviceId:paired!.deviceId,createdAt:Date.now()};
+                  await transport.transition(event);await refresh();
+                }catch(error){state.textContent=error instanceof Error?error.message:'Kitchen status update failed.';}
+                finally{action.disabled=false;}
+              });card.append(action);
+            }
+            list.append(card);
+          }
+          if(!tickets.length)status(list,'No kitchen tickets yet.');
+        }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
+      };
+      const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
+      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button,list);content.replaceChildren(panel);void refresh();return;
+    }
+    if(!['waiter','owner','manager','cashier'].includes(session.role)){
+      status(panel,'This staff role cannot create orders.');content.replaceChildren(panel);return;
+    }
+    panel.append(Object.assign(doc.createElement('h2'),{textContent:'Create order'}));
+    const orderType=doc.createElement('select');
+    for(const value of ['takeaway','dine_in','delivery']){const option=doc.createElement('option');option.value=value;option.textContent=value.replace('_',' ');orderType.append(option);}
+    const table=doc.createElement('input');table.placeholder='Dining table ID (required for dine-in)';
+    const notes=doc.createElement('textarea');notes.placeholder='Order notes';panel.append(orderType,table,notes);
+    const menuPanel=doc.createElement('div');menuPanel.className='pos-grid';
+    for(const item of menu){
+      const button=doc.createElement('button');button.className='pos-card';
+      button.textContent=item.name+' · '+(item.price_minor/100).toFixed(2)+' · Add';
+      button.addEventListener('click',()=>{cart.set(item.id,(cart.get(item.id)||0)+1);renderOrders();});menuPanel.append(button);
+    }
+    panel.append(menuPanel);
+    const cartPanel=doc.createElement('section');cartPanel.className='pos-card';
+    cartPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Order items'}));
+    for(const [id,quantity] of cart){const item=menu.find(row=>row.id===id);if(item)status(cartPanel,quantity+' × '+item.name);}
+    const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=cart.size===0;
+    save.addEventListener('click',async()=>{
+      save.disabled=true;
+      try{
+        if(orderType.value==='dine_in'&&!table.value.trim())throw new Error('Dining table ID is required for dine-in.');
+        const lines=[...cart.entries()].map(([id,quantity])=>{const item=menu.find(row=>row.id===id)!;return {item_id:id,quantity,item};});
+        const localOrder:LocalKitchenOrder={
+          orderType:orderType.value as LocalKitchenOrder['orderType'],
+          tableName:orderType.value==='dine_in'?table.value.trim():null,
+          notes:notes.value||null,
+          lines:lines.map(line=>({itemId:line.item_id,name:line.item.name,quantity:line.quantity,station:line.item.preparation_station})),
+        };
+        const result=await host!.saveDraft({
+          order_type:localOrder.orderType,
+          ...(localOrder.tableName?{dining_table_id:localOrder.tableName}:{}),
+          ...(notes.value?{notes:notes.value}:{}),
+          lines:lines.map(line=>({item_id:line.item_id,quantity:line.quantity})),
+          local_kitchen_order:localOrder,
+        });
+        if(result.state==='succeeded')state.textContent='Cloud accepted. Order is now a sale; no payment has been recorded.';
+        else{state.textContent='PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.';state.classList.add('pos-pending');}
+        cart.clear();renderOrders();
+      }catch(error){state.textContent=error instanceof Error?error.message:'Could not save order.';}
+      finally{save.disabled=false;}
+    });
+    cartPanel.append(save);panel.append(cartPanel);content.replaceChildren(panel);
+  };
+  renderPairing();
+  return cleanup;
 }
