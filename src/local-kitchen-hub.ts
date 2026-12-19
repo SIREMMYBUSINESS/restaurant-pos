@@ -38,6 +38,7 @@ export interface LocalKitchenRepository {
   getEvent(scope: HubScope, eventId: string): Promise<KitchenStatusEvent | null>;
   applyTransition(scope: HubScope, event: KitchenStatusEvent, updated: LocalKitchenTicket): Promise<{ ticket: LocalKitchenTicket; replayed: boolean }>;
   listTickets(scope: HubScope): Promise<LocalKitchenTicket[]>;
+  listEvents(scope: HubScope, localTicketId: string, afterVersion: number): Promise<KitchenStatusEvent[]>;
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -150,6 +151,15 @@ export class LocalKitchenHubService {
     return this.repository.listTickets({ businessId: identity.businessId, outletId: identity.outletId });
   }
 
+  async events(identity: HubIdentity, localTicketId: string, afterVersion: number): Promise<KitchenStatusEvent[]> {
+    assertIdentity(identity);
+    if (!['owner', 'manager', 'waiter', 'kitchen'].includes(identity.role)) throw new Error('role_forbidden');
+    if (!UUID.test(localTicketId) || !Number.isSafeInteger(afterVersion) || afterVersion < 0) throw new TypeError('kitchen event cursor is invalid');
+    const scope = { businessId: identity.businessId, outletId: identity.outletId };
+    if (!await this.repository.getTicket(scope, localTicketId)) throw new Error('ticket_not_found');
+    return this.repository.listEvents(scope, localTicketId, afterVersion);
+  }
+
   async reconcile(identity: HubIdentity, input: {
     localTicketId: string; orderOperationId: string; cloudOrderId: string; cloudTicketIds: string[];
   }): Promise<LocalKitchenTicket> {
@@ -219,5 +229,11 @@ export class MemoryLocalKitchenRepository implements LocalKitchenRepository {
     return [...this.tickets.values()].filter((ticket) => sameScope(ticket.scope, scope))
       .sort((a, b) => a.createdAt - b.createdAt || a.localTicketId.localeCompare(b.localTicketId))
       .map((ticket) => structuredClone(ticket));
+  }
+  async listEvents(scope: HubScope, localTicketId: string, afterVersion: number) {
+    if (!this.tickets.has(this.key(scope, localTicketId))) return [];
+    return [...this.events.values()].filter((event) => event.localTicketId === localTicketId && event.expectedVersion > afterVersion)
+      .sort((a, b) => a.expectedVersion - b.expectedVersion || a.eventId.localeCompare(b.eventId))
+      .map((event) => structuredClone(event));
   }
 }
