@@ -158,6 +158,8 @@ afterEach(() => {
       .get(firstEvent)?.n), 2);
     assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='kds.local_status_reconciled'")
       .get()?.n), 1);
+    assert.throws(() => f.db.raw.prepare("UPDATE kds_local_status_reconciliations SET to_status='ready'").run(), /immutable/);
+    assert.throws(() => f.db.raw.prepare('DELETE FROM kds_local_status_reconciliations').run(), /immutable/);
 
     const replay = await request(firstEvent, 'preparing', 1);
     assert.equal(replay.status, 200);
