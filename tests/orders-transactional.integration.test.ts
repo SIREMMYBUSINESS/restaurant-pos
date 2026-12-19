@@ -409,3 +409,103 @@ describe('transactional order creation against migrated SQLite schema', () => {
   });
 
 });
+
+
+class OfflineFirstHostRuntime implements OrderSyncRuntime {
+  online = false;
+  private onlineHandler?: () => void;
+  private offlineHandler?: () => void;
+  isOnline() { return this.online; }
+  onOnline(callback: () => void) { this.onlineHandler = callback; return () => { this.onlineHandler = undefined; }; }
+  onOffline(callback: () => void) { this.offlineHandler = callback; return () => { this.offlineHandler = undefined; }; }
+  setOnline(value: boolean) {
+    this.online = value;
+    if (value) this.onlineHandler?.(); else this.offlineHandler?.();
+  }
+  setTimer(callback: () => void, delayMs: number) { return setTimeout(callback, delayMs); }
+  clearTimer(timer: ReturnType<typeof setTimeout>) { clearTimeout(timer); }
+}
+
+describe('POS host end-to-end against the real Worker order and KDS routes', () => {
+  it('keeps offline drafts local, then accepts one cloud order and replays kitchen state to all station tickets', async () => {
+    const f = fixture();
+    f.db.raw.prepare("UPDATE staff_users SET role='owner' WHERE id='staff-1'").run();
+    const runtime = new OfflineFirstHostRuntime();
+    const localDb = `pos-host-local-${crypto.randomUUID()}`;
+    const outbox = new IndexedDbOrderOutbox(`${localDb}-outbox`);
+    const localStore = new IndexedDbLocalKitchenStore(`${localDb}-kitchen`);
+    const hub = new LocalKitchenHubService(new MemoryLocalKitchenRepository());
+    const localTicketId = '8d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e';
+    const ids = [localTicketId, '9d7c2e84-5d8a-4e3d-9c77-1a1c2f3b4d5e'];
+    const transport: LocalKitchenTransport = {
+      async publish(input) {
+        return (await hub.publish({ businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1', role:'waiter' }, input)).ticket;
+      },
+      async transition(event) {
+        return (await hub.transition({ businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1', role:'kitchen' }, event)).ticket;
+      },
+      async list() {
+        return hub.list({ businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1', role:'owner' });
+      },
+      async reconcile(input) {
+        return hub.reconcile({ businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1', role:'waiter' }, input);
+      },
+    };
+    const localKitchen = new LocalKitchenCoordinator(
+      { businessId:'biz-1', outletId:'outlet-1' }, 'device-1', localStore, transport,
+      () => 100, () => ids.shift() ?? crypto.randomUUID(),
+    );
+    const fetcher: typeof fetch = async (input, init = {}) => {
+      const url = new URL(String(input));
+      return f.app.request(`${url.pathname}${url.search}`, {
+        method: init.method ?? 'GET',
+        headers: init.headers,
+        body: init.body,
+      }, f.env);
+    };
+    const host = new PosOrderKitchenHost({
+      outbox,
+      scope: { businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1' },
+      apiBaseUrl:'https://pos-api.example.test',
+      getAccessToken:() => TOKEN,
+      localKitchen,
+      resolveCloudTicketIds:createCloudKdsTicketResolver({
+        apiBaseUrl:'https://pos-api.example.test', getAccessToken:() => TOKEN, fetcher,
+      }),
+      cloudStatus:createCloudKdsStatusReconciler({
+        apiBaseUrl:'https://pos-api.example.test', getAccessToken:() => TOKEN, fetcher,
+      }),
+      fetcher,
+      runtime,
+    });
+
+    await host.start();
+    const localOrder: LocalKitchenOrder = {
+      orderType:'takeaway',
+      lines:[{ itemId:'item-kitchen', name:'Jollof Rice', quantity:1, station:'kitchen' }],
+    };
+    const draft = await host.saveDraft({
+      order_type:'takeaway',
+      lines:[{ item_id:'item-kitchen', quantity:1 }, { item_id:'item-bar', quantity:2 }],
+      local_kitchen_order:localOrder,
+    });
+    assert.equal(draft.state, 'pending');
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 0);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 0);
+    assert.equal((await localStore.list({ businessId:'biz-1', outletId:'outlet-1' })).length, 1);
+
+    await host.changeKitchenStatus(localTicketId, 'preparing');
+    runtime.setOnline(true);
+    await host.syncNow();
+
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM orders').get()?.n), 1);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kitchen_tickets').get()?.n), 2);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM payments').get()?.n), 0);
+    assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM kds_local_status_reconciliations').get()?.n), 2);
+    const statuses = f.db.raw.prepare('SELECT status FROM kitchen_tickets ORDER BY station').all().map((row: any) => row.status);
+    assert.deepEqual(statuses, ['preparing', 'preparing']);
+    const operation = (await outbox.list({ businessId:'biz-1', outletId:'outlet-1', deviceId:'device-1' }))[0];
+    assert.equal(operation.state, 'succeeded');
+    host.stop();
+  });
+});
