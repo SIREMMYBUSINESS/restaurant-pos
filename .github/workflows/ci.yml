@@ -19,3 +19,4 @@ jobs:
           # npm caching requires a committed lockfile; enable it when one is added.
       - run: npm install
       - run: npm run typecheck
+      - run: python3 scripts/validate_schema.py
