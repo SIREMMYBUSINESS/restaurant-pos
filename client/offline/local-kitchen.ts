@@ -9,6 +9,7 @@ export type LocalTicketRecord = {
   pendingEvents: KitchenStatusEvent[];
   /** Events acknowledged by the LAN hub but not yet acknowledged by cloud KDS. */
   pendingCloudEvents?: KitchenStatusEvent[];
+  hubEventVersion?: number;
 };
 export interface LocalKitchenStore {
   open?(): Promise<void>;
@@ -26,6 +27,7 @@ export interface LocalKitchenTransport {
   publish(input: { localTicketId: string; orderOperationId: string; order: LocalKitchenOrder }): Promise<LocalKitchenTicket>;
   transition(event: KitchenStatusEvent): Promise<LocalKitchenTicket>;
   list(): Promise<LocalKitchenTicket[]>;
+  listEvents?(localTicketId: string, afterVersion: number): Promise<KitchenStatusEvent[]>;
   reconcile(input: { localTicketId: string; orderOperationId: string; cloudOrderId: string; cloudTicketIds: string[] }): Promise<LocalKitchenTicket>;
 }
 
@@ -70,6 +72,12 @@ export class FetchLocalKitchenTransport implements LocalKitchenTransport {
     const body = await this.request('/v1/kitchen/tickets');
     if (!Array.isArray(body.tickets)) throw new Error('local hub returned an invalid ticket list');
     return body.tickets as LocalKitchenTicket[];
+  }
+  async listEvents(localTicketId: string, afterVersion: number) {
+    const query = new URLSearchParams({ after_version: String(afterVersion) });
+    const body = await this.request(`/v1/kitchen/tickets/${encodeURIComponent(localTicketId)}/events?${query}`);
+    if (!Array.isArray(body.events)) throw new Error('local hub returned an invalid kitchen event list');
+    return body.events as KitchenStatusEvent[];
   }
   async reconcile(input: { localTicketId: string; orderOperationId: string; cloudOrderId: string; cloudTicketIds: string[] }) {
     const body = await this.request('/v1/kitchen/reconcile', { method: 'POST', body: JSON.stringify(input) });
@@ -154,6 +162,29 @@ export class LocalKitchenCoordinator {
 
   async syncPending(): Promise<void> {
     for (const record of await this.store.list(this.scope)) await this.syncRecord(record);
+  }
+
+  /** Import immutable events written by other LAN devices, preserving per-ticket version order. */
+  async importHubEvents(): Promise<number> {
+    if (!this.transport.listEvents) return 0;
+    let imported = 0;
+    for (let record of await this.store.list(this.scope)) {
+      const events = await this.transport.listEvents(record.ticket.localTicketId, record.hubEventVersion ?? 0);
+      for (const event of events) {
+        const cursor = record.hubEventVersion ?? 0;
+        if (event.localTicketId !== record.ticket.localTicketId || !Number.isSafeInteger(event.expectedVersion) || event.expectedVersion !== cursor + 1) {
+          throw new Error('local hub event sequence is invalid or incomplete');
+        }
+        if (!(record.pendingCloudEvents ?? []).some((item) => item.eventId === event.eventId)) {
+          record = { ...record, pendingCloudEvents: [...(record.pendingCloudEvents ?? []), event] };
+          imported++;
+        }
+        record = { ...record, hubEventVersion: event.expectedVersion,
+          ticket: { ...record.ticket, status: event.status, version: event.expectedVersion + 1, updatedAt: event.createdAt } };
+        await this.store.update(record);
+      }
+    }
+    return imported;
   }
 
   async reconcileAcceptedOrder(input: { localTicketId: string; orderOperationId: string; cloudOrderId: string; cloudTicketIds: string[] }): Promise<void> {
