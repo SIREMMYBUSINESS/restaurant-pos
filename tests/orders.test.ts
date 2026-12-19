@@ -30,7 +30,7 @@ function appWithPrincipal(role: 'owner' | 'manager' | 'cashier' | 'waiter' | 'ki
   return { app, env: { DB: db as unknown as D1Database } };
 }
 
-describe('transactional order API authorization', () => {
+describe('transactional order API authorization and validation', () => {
   it('rejects requests without a valid staff session', async () => {
     const fixture = appWithPrincipal(null);
     const response = await fixture.app.request('/orders', {
@@ -46,5 +46,17 @@ describe('transactional order API authorization', () => {
       body: '{}',
     }, fixture.env);
     assert.equal(response.status, 403);
+  });
+  it('rejects malformed operation identifiers before any write', async () => {
+    const fixture = appWithPrincipal('cashier');
+    const response = await fixture.app.request('/orders', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${'a'.repeat(64)}`, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        operation_id: 'not-a-uuid', order_type: 'takeaway',
+        lines: [{ item_id: 'item-1', quantity: 1 }],
+      }),
+    }, fixture.env);
+    assert.equal(response.status, 400);
   });
 });
