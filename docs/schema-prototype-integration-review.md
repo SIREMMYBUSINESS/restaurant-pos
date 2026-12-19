@@ -69,3 +69,16 @@ The migration does not create payment-provider integrations, tax/fiscal policy, 
 - API-level tenant scoping, rate limiting, PIN hashing, payment-provider signature checks and transactional workflows are not implemented by this migration.
 - No country-specific tax, fiscal receipt, currency exponent or mobile-money provider decision has been made.
 - No hosted D1 database, migration, deployment, provider activation or production change is included.
+
+
+## Follow-up ledger review (migration 0003)
+
+A second pass identified mutation paths that ordinary insert-path validation did not cover. Migration `0003_pos_ledger_immutability.sql` closes these paths:
+
+- Recorded payment amount, currency, tender method, order association and idempotency identity cannot be rewritten or deleted. Corrections must use explicit void/refund flows.
+- Payment events, issued receipt snapshots and audit events are append-only.
+- Refunds may move only from pending to succeeded or failed; terminal refund rows cannot be rewritten.
+- Sync operation identity and payload hash are immutable; the state can complete only once from processing to succeeded/rejected, and ledger rows cannot be deleted.
+- Shift/order and kitchen-ticket/line consistency is checked on updates as well as inserts.
+
+The validator now tests representative rejected updates/deletes and a valid pending-to-succeeded refund transition. This remains SQLite-level evidence, not proof of D1 concurrency behavior or complete API-level payment safety.
