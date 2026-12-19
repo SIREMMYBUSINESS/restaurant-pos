@@ -4,11 +4,16 @@ export type OrderScope = {
   deviceId: string;
 };
 
+import type { LocalKitchenOrder } from '../../src/local-kitchen-hub';
+
 export type CreateOrderPayload = {
   order_type: 'dine_in' | 'takeaway' | 'delivery';
   dining_table_id?: string | null;
   notes?: string | null;
   lines: Array<{ item_id: string; quantity: number; modifiers?: string[]; notes?: string | null }>;
+  // Local-only snapshot used to print/prepare a kitchen ticket before cloud acceptance.
+  // The order sender strips this field before the cloud API request.
+  local_kitchen_order?: LocalKitchenOrder;
   // Optional cash tender is recorded only after the server accepts the order.
   // The caller must set collected=true only after physically receiving cash.
   cash_payment?: { amount_minor: number; collected: true; idempotency_key: string };
