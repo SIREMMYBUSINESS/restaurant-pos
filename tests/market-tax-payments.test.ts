@@ -75,6 +75,13 @@ test("service charge is calculated separately and may be taxable", () => {
   assert.equal(exempt.totalMinor, 1100);
 });
 
+test("large safe-integer amounts retain exact rounded tax arithmetic", () => {
+  const amount = Number.MAX_SAFE_INTEGER;
+  const result = calculateOrderTax({ lines: [line(amount, 10000)], taxMode: "inclusive" });
+  assert.equal(result.totalMinor, amount);
+  assert.equal(result.taxMinor, Math.round(amount / 2));
+});
+
 test("tax rejects unsafe amounts and invalid rates", () => {
   assert.throws(() => calculateOrderTax({ lines: [line(-1, 1500)], taxMode: "inclusive" }), RangeError);
   assert.throws(() => calculateOrderTax({ lines: [line(100, 10001)], taxMode: "inclusive" }), RangeError);
