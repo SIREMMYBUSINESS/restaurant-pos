@@ -8,7 +8,9 @@
     "typecheck": "tsc --noEmit && npm run typecheck:client && npm run typecheck:hub",
     "test": "tsx --test tests/*.test.ts",
     "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
-    "typecheck:hub": "tsc -p tsconfig.hub.json --noEmit"
+    "typecheck:hub": "tsc -p tsconfig.hub.json --noEmit",
+    "hub:start": "tsx hub/main.ts",
+    "hub:pair-code": "tsx hub/cli.ts pair-code"
   },
   "dependencies": {
     "hono": "^4.7.2"
