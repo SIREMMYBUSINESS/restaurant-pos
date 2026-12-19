@@ -28,4 +28,4 @@ Every completion/failure update requires the current lease token. A worker that 
 
 ## Deliberate scope boundary
 
-This PR supplies the durable browser storage and lease/retry policy only. It does not add a POS screen/PWA, background sync registration, a network sender or scheduler, automatic auth refresh, conflict-resolution UI, KDS live delivery, or hosted database/deployment changes. A later client integration must call this module from the actual POS workflow and explicitly handle blocked records.
+The outbox is now consumed by `client/offline/order-sync-client.ts`, which supplies an authenticated sender and foreground retry/reconnect scheduler. It still does not add a POS screen/PWA, service worker/background sync, automatic auth refresh, conflict-resolution UI, KDS live delivery, or hosted database/deployment changes. Offline capture remains hard-disabled; see `docs/offline-order-sync-client.md` for the release gate and client contract.
