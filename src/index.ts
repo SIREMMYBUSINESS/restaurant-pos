@@ -1,9 +1,8 @@
 import { Hono } from 'hono';
 import { MARKET_PACKS } from './markets';
-import { registerAuthRoutes, type AuthBindings } from './auth';
+import { registerAuthRoutes, type AuthEnv } from './auth';
 
-type Bindings = AuthBindings;
-const app = new Hono<{ Bindings: Bindings }>();
+const app = new Hono<AuthEnv>();
 
 app.get('/health', (c) => c.json({ status: 'ok', service: 'restaurant-pos-api' }));
 
