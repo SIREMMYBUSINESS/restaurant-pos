@@ -102,7 +102,7 @@ export async function authorizeOrderCorrection(input: {
   return {
     amendment_id: crypto.randomUUID(), order_id: input.orderId, expected_revision: input.expectedRevision,
     correction_type: 'replace_order', replacement: structuredClone(input.replacement),
-    authorized_by: auth.actor.staff_user_id, authorized_role: auth.actor.role,
+    authorized_by: auth.actor.staff_user_id, authorized_role: authorizedRole,
     authorized_at: auth.authorized_at, authorization_mode: auth.verified_offline ? 'offline' : 'online',
     sync_state: 'pending_sync',
   };
