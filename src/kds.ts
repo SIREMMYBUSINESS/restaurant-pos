@@ -34,6 +34,15 @@ type TicketLineRow = {
   notes: string | null; preparation_station: string;
 };
 type ModifierRow = { order_line_id: string; option_name_snapshot: string; price_delta_minor: number };
+type KitchenAmendmentEventRow = {
+  id: string; order_id: string; amendment_row_id: string; event_index: number;
+  ticket_id: string | null; order_line_id: string | null; event_kind: string;
+  before_snapshot_json: string | null; after_snapshot_json: string | null; created_at: string;
+};
+function parseSnapshot(value: string | null): unknown {
+  if (value === null) return null;
+  try { return JSON.parse(value) as unknown; } catch { return null; }
+}
 
 export function registerKdsRoutes(app: Hono<AuthEnv>) {
   const guard = async (c: Context<AuthEnv>, next: () => Promise<void>) => {
@@ -115,12 +124,46 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
       });
       linesByTicket.set(line.ticket_id, list);
     }
+    // Fetch only events belonging to this authenticated business/outlet and
+    // the ticket page. Order-level changes are attached to the order once in
+    // each ticket representation; ticket-level deltas stay with their ticket.
+    const orderIds = [...new Set(page.map((ticket) => ticket.order_id))];
+    const orderPlaceholders = orderIds.map(() => '?').join(',');
+    const eventRows = await c.env.DB.prepare(`SELECT id,order_id,amendment_row_id,event_index,
+        ticket_id,order_line_id,event_kind,before_snapshot_json,after_snapshot_json,created_at
+      FROM kitchen_amendment_events
+      WHERE business_id=? AND outlet_id=? AND order_id IN (${orderPlaceholders})
+        AND (ticket_id IS NULL OR ticket_id IN (${placeholders}))
+      ORDER BY created_at ASC,amendment_row_id ASC,event_index ASC,id ASC`)
+      .bind(p.businessId, p.outletId, ...orderIds, ...ticketIds)
+      .all<KitchenAmendmentEventRow>();
+    const orderCorrections = new Map<string, Array<Record<string, unknown>>>();
+    const ticketCorrections = new Map<string, Array<Record<string, unknown>>>();
+    for (const event of eventRows.results) {
+      const correction = {
+        id: event.id, amendment_id: event.amendment_row_id, event_index: event.event_index,
+        kind: event.event_kind, order_line_id: event.order_line_id,
+        before: parseSnapshot(event.before_snapshot_json),
+        after: parseSnapshot(event.after_snapshot_json), created_at: event.created_at,
+      };
+      if (event.ticket_id === null) {
+        const list = orderCorrections.get(event.order_id) ?? [];
+        list.push(correction);
+        orderCorrections.set(event.order_id, list);
+      } else {
+        const list = ticketCorrections.get(event.ticket_id) ?? [];
+        list.push(correction);
+        ticketCorrections.set(event.ticket_id, list);
+      }
+    }
     const tickets = page.map((ticket) => ({
       id: ticket.id, station: ticket.station, status: ticket.status,
       created_at: ticket.created_at, updated_at: ticket.updated_at,
       order: { id: ticket.order_id, number: ticket.order_number, type: ticket.order_type,
-        notes: ticket.order_notes, created_at: ticket.order_created_at, table_name: ticket.table_name },
+        notes: ticket.order_notes, created_at: ticket.order_created_at, table_name: ticket.table_name,
+        corrections: orderCorrections.get(ticket.order_id) ?? [] },
       lines: linesByTicket.get(ticket.id) ?? [],
+      corrections: ticketCorrections.get(ticket.id) ?? [],
     }));
     const last = page[page.length - 1];
     return c.json({ tickets, next_cursor: hasMore ? { created_at: last.created_at, id: last.id } : null });
