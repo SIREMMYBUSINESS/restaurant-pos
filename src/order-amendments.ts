@@ -23,7 +23,7 @@ async function digest(value:string) {
   const bytes = new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(value)));
   return [...bytes].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
-function fail(c:Context<AuthEnv>,status:400|401|403|404|409|422,error:string){return c.json({error},status);}
+function fail(c:Context<AuthEnv>,status:400|401|403|404|409|422|429,error:string){return c.json({error},status);}
 function normalize(body:AmendmentBody) {
   if(!body||typeof body!=='object'||!uuid.test(body.amendment_id??'')) throw new TypeError('amendment_id must be a UUID');
   if(!Number.isSafeInteger(body.expected_revision)||(body.expected_revision??0)<1) throw new TypeError('expected_revision must be a positive integer');
