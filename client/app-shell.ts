@@ -130,7 +130,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
         if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
         const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
         try{
-          const tickets=await transport.list();
+          let localAvailable=true;
+          const tickets=await transport.list().catch(error=>{localAvailable=false;status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
           for(const ticket of tickets){
             const card=doc.createElement('article');card.className='pos-card';
             const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
@@ -149,7 +150,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             }
             list.append(card);
           }
-          if(!tickets.length)status(list,'No local kitchen tickets yet.');
+          if(localAvailable&&!tickets.length)status(list,'No local kitchen tickets yet.');
           // Cloud KDS is authoritative for accepted orders. Render its immutable
           // original lines and append-only correction feed alongside local drafts.
           try{
