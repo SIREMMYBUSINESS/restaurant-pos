@@ -31,9 +31,8 @@ type TicketRow = {
 };
 type TicketLineRow = {
   ticket_id: string; order_line_id: string; quantity: number; item_name_snapshot: string;
-  notes: string | null; preparation_station: string;
+  notes_snapshot: string | null; preparation_station_snapshot: string; modifiers_snapshot_json: string;
 };
-type ModifierRow = { order_line_id: string; option_name_snapshot: string; price_delta_minor: number };
 type KitchenAmendmentEventRow = {
   id: string; order_id: string; amendment_row_id: string; event_index: number;
   ticket_id: string | null; order_line_id: string | null; event_kind: string;
@@ -128,31 +127,18 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
     const ticketIds = page.map((ticket) => ticket.id);
     const placeholders = ticketIds.map(() => '?').join(',');
     const lineRows = await c.env.DB.prepare(`SELECT ktl.ticket_id,ktl.order_line_id,ktl.quantity,
-        ol.item_name_snapshot,ol.notes,ol.preparation_station
+        ktl.item_name_snapshot,ktl.notes_snapshot,ktl.preparation_station_snapshot,ktl.modifiers_snapshot_json
       FROM kitchen_ticket_lines ktl
-      JOIN order_lines ol ON ol.business_id=ktl.business_id AND ol.id=ktl.order_line_id
       WHERE ktl.business_id=? AND ktl.ticket_id IN (${placeholders})
-      ORDER BY ktl.ticket_id,ol.id`)
+      ORDER BY ktl.ticket_id,ktl.order_line_id`)
       .bind(p.businessId, ...ticketIds).all<TicketLineRow>();
-    const modifiersByLine = new Map<string, Array<{ name: string; price_delta_minor: number }>>();
-    const modifierRows = await c.env.DB.prepare(`SELECT olm.order_line_id,olm.option_name_snapshot,olm.price_delta_minor
-      FROM order_line_modifiers olm
-      JOIN kitchen_ticket_lines ktl ON ktl.business_id=olm.business_id AND ktl.order_line_id=olm.order_line_id
-      WHERE ktl.business_id=? AND ktl.ticket_id IN (${placeholders})
-      ORDER BY olm.order_line_id,olm.id`)
-      .bind(p.businessId, ...ticketIds).all<ModifierRow>();
-    for (const modifier of modifierRows.results) {
-      const list = modifiersByLine.get(modifier.order_line_id) ?? [];
-      list.push({ name: modifier.option_name_snapshot, price_delta_minor: modifier.price_delta_minor });
-      modifiersByLine.set(modifier.order_line_id, list);
-    }
     const linesByTicket = new Map<string, Array<Record<string, unknown>>>();
     for (const line of lineRows.results) {
       const list = linesByTicket.get(line.ticket_id) ?? [];
       list.push({
         order_line_id: line.order_line_id, item_name: line.item_name_snapshot,
-        quantity: line.quantity, notes: line.notes, preparation_station: line.preparation_station,
-        modifiers: modifiersByLine.get(line.order_line_id) ?? [],
+        quantity: line.quantity, notes: line.notes_snapshot, preparation_station: line.preparation_station_snapshot,
+        modifiers: (() => { try { return JSON.parse(line.modifiers_snapshot_json) as Array<{name:string;price_delta_minor:number}>; } catch { return []; } })(),
       });
       linesByTicket.set(line.ticket_id, list);
     }
