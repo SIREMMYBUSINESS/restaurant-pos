@@ -258,6 +258,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const savedPanel=doc.createElement('section');savedPanel.className='pos-card';
     savedPanel.append(Object.assign(doc.createElement('h2'),{textContent:'Saved orders — corrections'}));
     const savedStatus=status(savedPanel,'Corrections require an online owner or manager session and a fresh PIN for every submission.');
+    const outboxPanel=doc.createElement('div');savedPanel.append(outboxPanel);
     const savedList=doc.createElement('div');savedList.className='pos-grid';savedPanel.append(savedList);
     const amendmentScope:AmendmentScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
     const renderOutbox=async()=>{
@@ -282,7 +283,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           record:claimed,leaseToken,outbox:amendmentOutbox!});
         savedStatus.textContent=result.message;await renderOutbox();
       });
-      queue.append(retry);savedPanel.append(queue);
+      queue.append(retry);outboxPanel.replaceChildren(queue);
     };
     const renderCorrectionEditor=(order:SavedOrder)=>{
       const editor=doc.createElement('section');editor.className='pos-card';
@@ -333,16 +334,30 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const itemSelect=doc.createElement('select');
       const placeholder=doc.createElement('option');placeholder.value='';placeholder.textContent='Add menu item';itemSelect.append(placeholder);
       for(const item of menu){const option=doc.createElement('option');option.value=item.id;option.textContent=item.name;itemSelect.append(option);}
+      const addModifierPanel=doc.createElement('div');addModifierPanel.className='pos-grid';
+      const renderAddModifiers=()=>{
+        addModifierPanel.replaceChildren();
+        const item=menu.find(row=>row.id===itemSelect.value);if(!item)return;
+        for(const group of modifierGroups.filter(g=>g.item_ids.includes(item.id))){
+          const label=doc.createElement('label');label.textContent=group.name+(group.required?' (required)':'');
+          const select=doc.createElement('select');select.multiple=true;select.dataset.groupId=group.id;
+          for(const option of group.options){const opt=doc.createElement('option');opt.value=option.id;opt.textContent=option.name;select.append(opt);}
+          label.append(select);addModifierPanel.append(label);
+        }
+      };
+      itemSelect.addEventListener('change',renderAddModifiers);
       const add=doc.createElement('button');add.textContent='Add item';add.addEventListener('click',()=>{
         const item=menu.find(row=>row.id===itemSelect.value);if(!item)return;
-        try{correctionCart.addItem(item,modifierGroups,[]);renderLines();itemSelect.value='';}
+        const selected=[...addModifierPanel.querySelectorAll('select')].flatMap(select=>[...(select as HTMLSelectElement).selectedOptions].map(option=>option.value));
+        try{correctionCart.addItem(item,modifierGroups,selected);renderLines();itemSelect.value='';addModifierPanel.replaceChildren();}
         catch(e){savedStatus.textContent=e instanceof Error?e.message:'Could not add item.';}
       });
-      addRow.append(itemSelect,add);editor.append(addRow);
+      addRow.append(itemSelect,add);editor.append(addRow,addModifierPanel);
       const submit=doc.createElement('button');submit.textContent='Submit correction';submit.disabled=!canAuthorize;
       submit.addEventListener('click',async()=>{
         submit.disabled=true;
         try{
+          if(correctionCart.snapshot().lines.length===0)throw new Error('A saved order must retain at least one active item.');
           correctionCart.setOrderDetails({order_type:type.value as SavedOrder['order_type'],
             dining_table_id:type.value==='dine_in'?table.value.trim():null,notes:orderNotes.value||null});
           const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
@@ -355,7 +370,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
             replacement:correctionCart.snapshot(),reason,authorizer});
           const row=await amendmentOutbox!.enqueue(amendmentScope,amendment);
           const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
-          if(!claimed||claimed.amendment.amendment_id!==row.amendment.amendment_id)throw new Error('Correction queued; another earlier correction must sync first.');
+          if(!claimed)throw new Error('Correction is queued and will remain pending until it can be submitted.');
+          if(claimed.amendment.amendment_id!==row.amendment.amendment_id){await amendmentOutbox!.recordFailure(amendmentScope,claimed.amendment.amendment_id,leaseToken,'An earlier correction must be submitted first.',false);throw new Error('Correction queued; retry the oldest pending correction first.');}
           const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
             record:claimed,leaseToken,outbox:amendmentOutbox!});
           savedStatus.textContent=result.message;await renderOutbox();
