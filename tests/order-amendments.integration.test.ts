@@ -68,7 +68,7 @@ describe('transactional saved-order amendment API',()=>{
       const result=await response.json() as {revision:number;total_minor:number;status:string};
       assert.equal(result.revision,2);assert.equal(result.total_minor,1500);assert.equal(result.status,'accepted');
       const order=f.db.raw.prepare("SELECT revision_number,total_minor FROM orders WHERE id='order'").get() as {revision_number:number;total_minor:number};
-      assert.deepEqual(order,{revision_number:2,total_minor:1500});
+      assert.equal(order.revision_number,2);assert.equal(order.total_minor,1500);
       const event=f.db.raw.prepare("SELECT event_kind,before_snapshot_json,after_snapshot_json FROM kitchen_amendment_events WHERE order_id='order'").get() as {event_kind:string;before_snapshot_json:string;after_snapshot_json:string};
       assert.equal(event.event_kind,'quantity_changed');
       assert.equal(JSON.parse(event.before_snapshot_json).quantity,2);
@@ -92,7 +92,7 @@ describe('transactional saved-order amendment API',()=>{
       assert.equal(Number(f.db.raw.prepare('SELECT revision_number FROM orders WHERE id=\'order\'').get()?.revision_number),1);
     }finally{f.db.close();}
   });
-  it('rejects recorded payments and issued receipts even with a valid manager PIN',async()=>{
+  it('rejects recorded payments even with a valid manager PIN',async()=>{
     const f=await fixture();
     try{
       f.db.raw.prepare("INSERT INTO payments(id,business_id,order_id,amount_minor,currency,method,status,idempotency_key,received_by) VALUES('payment','biz','order',100,'GMD','cash','recorded','payment-key','manager')").run();
