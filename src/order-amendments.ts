@@ -70,14 +70,14 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
     if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
 
-    const semantic={amendment_id:body.amendment_id,expected_revision:body.expected_revision,reason:body.reason,
+    const semantic={order_id:orderId,amendment_id:body.amendment_id,expected_revision:body.expected_revision,reason:body.reason,
       order_type:body.order_type,dining_table_id:body.dining_table_id,notes:body.notes,lines:body.lines};
     const payloadHash=await digest(JSON.stringify(semantic));
-    const prior=await db.prepare(`SELECT outlet_id,payload_hash,state,result_json FROM sync_operations
+    const prior=await db.prepare(`SELECT outlet_id,operation_type,payload_hash,state,result_json FROM sync_operations
       WHERE business_id=? AND device_id=? AND operation_id=?`).bind(p.businessId,p.deviceId,body.amendment_id)
-      .first<{outlet_id:string;payload_hash:string;state:string;result_json:string|null}>();
+      .first<{outlet_id:string;operation_type:string;payload_hash:string;state:string;result_json:string|null}>();
     if(prior){
-      if(prior.outlet_id!==p.outletId||prior.payload_hash!==payloadHash||prior.state!=='succeeded'||!prior.result_json)
+      if(prior.outlet_id!==p.outletId||prior.operation_type!=='saved_order_amendment'||prior.payload_hash!==payloadHash||prior.state!=='succeeded'||!prior.result_json)
         return fail(c,409,'amendment_id already exists with a different or incomplete payload');
       return c.json({...JSON.parse(prior.result_json),replayed:true});
     }
@@ -293,7 +293,7 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
       const winner=await db.prepare(`SELECT outlet_id,payload_hash,state,result_json FROM sync_operations
         WHERE business_id=? AND device_id=? AND operation_id=?`).bind(p.businessId,p.deviceId,body.amendment_id)
         .first<{outlet_id:string;payload_hash:string;state:string;result_json:string|null}>();
-      if(winner?.outlet_id===p.outletId&&winner.payload_hash===payloadHash&&winner.state==='succeeded'&&winner.result_json)
+      if(winner?.outlet_id===p.outletId&&winner.operation_type==='saved_order_amendment'&&winner.payload_hash===payloadHash&&winner.state==='succeeded'&&winner.result_json)
         return c.json({...JSON.parse(winner.result_json),replayed:true});
       return fail(c,409,'amendment conflicted; refresh the order and retry with a new amendment_id');
     }
