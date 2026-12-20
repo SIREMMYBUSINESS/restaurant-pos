@@ -175,7 +175,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
               const before=event.before===null?'':JSON.stringify(event.before);
               const after=event.after===null?'':JSON.stringify(event.after);
               return label+' · '+(actor?.display_name??'Staff')+' · '+String(event.created_at??'')+
-                (before?'\\nBefore: '+before:'')+(after?'\\nAfter: '+after:'');
+                (before?'\nBefore: '+before:'')+(after?'\nAfter: '+after:'');
             };
             for(const ticket of cloudTickets){
               const card=doc.createElement('article');card.className='pos-card';
@@ -276,7 +276,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const retry=doc.createElement('button');retry.textContent='Retry oldest pending correction';retry.disabled=!pending.some(row=>row.state==='pending')||session!.role!=='owner'&&session!.role!=='manager';
       retry.addEventListener('click',async()=>{
         const pin=doc.defaultView?.prompt('Re-enter the existing owner/manager PIN to retry this correction (6–12 digits).')??'';
-        if(!/^\\d{6,12}$/.test(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
+        if(!/^\d{6,12}$/.test(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
         const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
         if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
         const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
@@ -383,7 +383,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     };
     const refreshSavedOrders=async()=>{
       savedList.replaceChildren();
-      const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
+      const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
       if(!response.ok)throw new Error('Saved orders request failed ('+response.status+').');
       const data=await response.json() as {orders?:SavedOrder[]};
       const orders=Array.isArray(data.orders)?data.orders:[];
