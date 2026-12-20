@@ -320,7 +320,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
             const select=doc.createElement('select');select.multiple=true;
             for(const option of group.options){const opt=doc.createElement('option');opt.value=option.id;opt.textContent=option.name;opt.selected=line.modifiers.some(m=>m.id===option.id);select.append(opt);}
             select.addEventListener('change',()=>{
-              const selected=new Set(line.modifiers.map(m=>m.id));
+              const currentLine=correctionCart.snapshot().lines.find(row=>row.line_id===line.line_id);
+              const selected=new Set((currentLine?.modifiers??[]).map(m=>m.id));
               for(const option of group.options)selected.delete(option.id);
               for(const option of Array.from(select.selectedOptions))selected.add(option.value);
               try{correctionCart.setLineModifiers(line.line_id,modifierGroups,[...selected]);}catch(e){savedStatus.textContent=e instanceof Error?e.message:'Invalid modifiers.';select.value='';}
