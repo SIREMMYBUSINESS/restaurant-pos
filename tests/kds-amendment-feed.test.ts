@@ -40,3 +40,19 @@ testCase('KDS amendment projection preserves null snapshots for add/remove event
   assert.equal(event?.before, null);
   assert.deepEqual(event?.after, { item_name: 'Tea', quantity: 1 });
 });
+
+
+testCase('KDS correction projection includes explicit display labels and responsible staff metadata', () => {
+  const grouped = groupKitchenAmendmentEvents([{
+    id: 'event-cancel', order_id: 'order-3', amendment_row_id: 'amendment-3',
+    event_index: 0, ticket_id: 'ticket-kitchen', order_line_id: 'line-3',
+    event_kind: 'line_removed', before_snapshot_json: JSON.stringify({ item_name: 'Soup', quantity: 1 }),
+    after_snapshot_json: null, created_at: '2026-12-20T12:00:00.000Z',
+    actor_user_id: 'manager-1', actor_display_name: 'Floor Manager', actor_role: 'manager',
+    authorized_at: '2026-12-20T11:59:59.000Z',
+  }]);
+  const event = grouped.ticketCorrections.get('ticket-kitchen')?.[0];
+  assert.equal(event?.label, 'CANCELLED');
+  assert.deepEqual(event?.actor, { user_id: 'manager-1', display_name: 'Floor Manager', role: 'manager' });
+  assert.equal(event?.authorized_at, '2026-12-20T11:59:59.000Z');
+});

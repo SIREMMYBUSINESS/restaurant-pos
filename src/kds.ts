@@ -38,20 +38,30 @@ type KitchenAmendmentEventRow = {
   id: string; order_id: string; amendment_row_id: string; event_index: number;
   ticket_id: string | null; order_line_id: string | null; event_kind: string;
   before_snapshot_json: string | null; after_snapshot_json: string | null; created_at: string;
+  actor_user_id?: string; actor_display_name?: string; actor_role?: string; authorized_at?: string;
 };
 function parseSnapshot(value: string | null): unknown {
   if (value === null) return null;
   try { return JSON.parse(value) as unknown; } catch { return null; }
 }
+export function kitchenCorrectionLabel(kind: string): 'ADDED' | 'CANCELLED' | 'EDITED / CORRECTED' | 'ORDER UPDATED' {
+  if (kind === 'line_added') return 'ADDED';
+  if (kind === 'line_removed') return 'CANCELLED';
+  if (kind === 'order_details_changed') return 'ORDER UPDATED';
+  return 'EDITED / CORRECTED';
+}
+
 export function groupKitchenAmendmentEvents(events: KitchenAmendmentEventRow[]) {
   const orderCorrections = new Map<string, Array<Record<string, unknown>>>();
   const ticketCorrections = new Map<string, Array<Record<string, unknown>>>();
   for (const event of events) {
     const correction = {
       id: event.id, amendment_id: event.amendment_row_id, event_index: event.event_index,
-      kind: event.event_kind, order_line_id: event.order_line_id,
+      kind: event.event_kind, label: kitchenCorrectionLabel(event.event_kind), order_line_id: event.order_line_id,
       before: parseSnapshot(event.before_snapshot_json),
       after: parseSnapshot(event.after_snapshot_json), created_at: event.created_at,
+      actor: event.actor_user_id ? { user_id: event.actor_user_id, display_name: event.actor_display_name ?? 'Staff', role: event.actor_role ?? null } : null,
+      authorized_at: event.authorized_at ?? event.created_at,
     };
     if (event.ticket_id === null) {
       const list = orderCorrections.get(event.order_id) ?? [];
@@ -151,12 +161,15 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
     // each ticket representation; ticket-level deltas stay with their ticket.
     const orderIds = [...new Set(page.map((ticket) => ticket.order_id))];
     const orderPlaceholders = orderIds.map(() => '?').join(',');
-    const eventRows = await c.env.DB.prepare(`SELECT id,order_id,amendment_row_id,event_index,
-        ticket_id,order_line_id,event_kind,before_snapshot_json,after_snapshot_json,created_at
-      FROM kitchen_amendment_events
-      WHERE business_id=? AND outlet_id=? AND order_id IN (${orderPlaceholders})
-        AND (ticket_id IS NULL OR ticket_id IN (${placeholders}))
-      ORDER BY created_at ASC,amendment_row_id ASC,event_index ASC,id ASC`)
+    const eventRows = await c.env.DB.prepare(`SELECT e.id,e.order_id,e.amendment_row_id,e.event_index,
+        e.ticket_id,e.order_line_id,e.event_kind,e.before_snapshot_json,e.after_snapshot_json,e.created_at,
+        a.actor_user_id,u.display_name AS actor_display_name,a.actor_role,a.authorization_at AS authorized_at
+      FROM kitchen_amendment_events e
+      JOIN order_amendments a ON a.business_id=e.business_id AND a.id=e.amendment_row_id
+      JOIN staff_users u ON u.business_id=a.business_id AND u.id=a.actor_user_id
+      WHERE e.business_id=? AND e.outlet_id=? AND e.order_id IN (${orderPlaceholders})
+        AND (e.ticket_id IS NULL OR e.ticket_id IN (${placeholders}))
+      ORDER BY e.created_at ASC,e.amendment_row_id ASC,e.event_index ASC,e.id ASC`)
       .bind(p.businessId, p.outletId, ...orderIds, ...ticketIds)
       .all<KitchenAmendmentEventRow>();
     const { orderCorrections, ticketCorrections } = groupKitchenAmendmentEvents(eventRows.results);
