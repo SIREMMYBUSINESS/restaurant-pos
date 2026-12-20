@@ -74,7 +74,7 @@ describe('transactional saved-order amendment API',()=>{
       assert.equal(JSON.parse(event.before_snapshot_json).quantity,2);
       assert.equal(JSON.parse(event.after_snapshot_json).quantity,3);
       const original=f.db.raw.prepare("SELECT quantity,item_name_snapshot FROM kitchen_ticket_lines WHERE ticket_id='ticket'").get() as {quantity:number;item_name_snapshot:string};
-      assert.deepEqual(original,{quantity:2,item_name_snapshot:'Jollof Rice'});
+      assert.equal(original.quantity,2);assert.equal(original.item_name_snapshot,'Jollof Rice');
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n),1);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='order.amended'").get()?.n),1);
       const replay=await post(f,body);assert.equal(replay.status,200);
@@ -102,4 +102,17 @@ describe('transactional saved-order amendment API',()=>{
       assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM order_amendments').get()?.n),0);
     }finally{f.db.close();}
   });
+  it('rejects an issued receipt even with a valid manager PIN',async()=>{
+    const f=await fixture();
+    try{
+      f.db.raw.prepare(`INSERT INTO receipt_issuances
+        (id,business_id,outlet_id,order_id,receipt_number,receipt_kind,snapshot_json)
+        VALUES ('receipt','biz','outlet','order','R-1','sale','{}')`).run();
+      const response=await post(f,{amendment_id:AMENDMENT,expected_revision:1,pin:'481592',reason:'Correction',
+        lines:[{line_id:'line',item_id:'rice',quantity:1}]});
+      assert.equal(response.status,409);
+      assert.equal(Number(f.db.raw.prepare('SELECT COUNT(*) AS n FROM order_amendments').get()?.n),0);
+    }finally{f.db.close();}
+  });
+
 });
