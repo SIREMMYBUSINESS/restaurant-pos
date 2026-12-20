@@ -363,7 +363,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
           if(!reason.trim())throw new Error('A correction reason is required.');
           const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
-          if(!/^\\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
+          if(!/^\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
           const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
             verified_offline:false,authorized_at:new Date().toISOString()};}};
           const amendment=await authorizeOrderCorrection({orderId:order.id,expectedRevision:order.revision_number,
