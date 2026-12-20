@@ -60,6 +60,39 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
   app.use('/orders/*/amendments',guard);
   app.use('/orders/*/amendments/*',guard);
 
+  // Saved-order read model used by the waiter correction screen. It excludes
+  // settled/receipted orders and returns only the active order-line projection.
+  app.get('/orders',async c=>{
+    const p=c.get('principal'),db=c.env.DB;
+    const rows=await db.prepare(`SELECT o.id,o.order_number,o.order_type,o.dining_table_id,o.notes,
+      o.status,o.revision_number,o.total_minor,o.currency,o.created_at
+      FROM orders o
+      WHERE o.business_id=? AND o.outlet_id=? AND o.status IN ('open','submitted')
+        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
+        AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
+      ORDER BY o.created_at DESC,o.id DESC LIMIT 50`).bind(p.businessId,p.outletId)
+      .all<{id:string;order_number:string;order_type:string;dining_table_id:string|null;notes:string|null;
+        status:string;revision_number:number;total_minor:number;currency:string;created_at:string}>();
+    const orders=rows.results??[];
+    if(!orders.length)return c.json({orders:[]});
+    const ids=orders.map(x=>x.id),marks=ids.map(()=>'?').join(',');
+    const lines=await db.prepare(`SELECT id,order_id,item_id,item_name_snapshot,quantity,unit_price_minor,
+      line_total_minor,notes FROM order_lines WHERE business_id=? AND order_id IN (${marks})
+      AND cancelled_at IS NULL ORDER BY order_id,id`).bind(p.businessId,...ids)
+      .all<{id:string;order_id:string;item_id:string;item_name_snapshot:string;quantity:number;
+        unit_price_minor:number;line_total_minor:number;notes:string|null}>();
+    const lineRows=lines.results??[],lineIds=lineRows.map(x=>x.id),byLine=new Map<string,string[]>();
+    if(lineIds.length){
+      const lm=lineIds.map(()=>'?').join(',');
+      const mods=await db.prepare(`SELECT order_line_id,option_id FROM order_line_modifiers
+        WHERE business_id=? AND order_line_id IN (${lm}) ORDER BY order_line_id,id`)
+        .bind(p.businessId,...lineIds).all<{order_line_id:string;option_id:string}>();
+      for(const m of mods.results??[]){const a=byLine.get(m.order_line_id)??[];a.push(m.option_id);byLine.set(m.order_line_id,a);}
+    }
+    return c.json({orders:orders.map(order=>({...order,lines:lineRows.filter(line=>line.order_id===order.id)
+      .map(line=>({...line,modifiers:byLine.get(line.id)??[]}))}))});
+  });
+
   app.post('/orders/:orderId/amendments',async c=>{
     let body:ReturnType<typeof normalize>;
     try{body=normalize(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
