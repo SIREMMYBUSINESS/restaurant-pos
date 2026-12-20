@@ -110,8 +110,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
     amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
-    const data=await response.json() as {items?:MenuItem[]};
-    menu=Array.isArray(data.items)?data.items:[];
+    const data=await response.json() as {items?:MenuItem[];modifier_groups?:ModifierGroup[]};
+    menu=Array.isArray(data.items)?data.items:[];modifierGroups=Array.isArray(data.modifier_groups)?data.modifier_groups:[];
     renderOrders();
   };
   const renderOrders=()=>{
