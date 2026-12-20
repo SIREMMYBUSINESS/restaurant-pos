@@ -27,6 +27,7 @@ test('offline owner/manager PIN authorization yields pending amendment, not clou
   const amendment = await authorizeOrderCorrection({ orderId: 'order-1', expectedRevision: 2,
     replacement: new WaiterOrderCart().snapshot(), reason: 'Correct table', authorizer });
   assert.equal(amendment.authorization_mode, 'offline');
+  assert.equal(amendment.reason, 'Correct table');
   assert.equal(amendment.sync_state, 'pending_sync');
   assert.equal(amendment.authorized_role, 'manager');
 });
