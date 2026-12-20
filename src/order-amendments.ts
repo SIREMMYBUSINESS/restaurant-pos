@@ -290,9 +290,9 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
       if(Number(revisionUpdate?.meta?.changes??0)!==1)return fail(c,409,'order changed concurrently; refresh and retry');
       return c.json({...result,replayed:false},201);
     }catch{
-      const winner=await db.prepare(`SELECT outlet_id,payload_hash,state,result_json FROM sync_operations
+      const winner=await db.prepare(`SELECT outlet_id,operation_type,payload_hash,state,result_json FROM sync_operations
         WHERE business_id=? AND device_id=? AND operation_id=?`).bind(p.businessId,p.deviceId,body.amendment_id)
-        .first<{outlet_id:string;payload_hash:string;state:string;result_json:string|null}>();
+        .first<{outlet_id:string;operation_type:string;payload_hash:string;state:string;result_json:string|null}>();
       if(winner?.outlet_id===p.outletId&&winner.operation_type==='saved_order_amendment'&&winner.payload_hash===payloadHash&&winner.state==='succeeded'&&winner.result_json)
         return c.json({...JSON.parse(winner.result_json),replayed:true});
       return fail(c,409,'amendment conflicted; refresh the order and retry with a new amendment_id');
