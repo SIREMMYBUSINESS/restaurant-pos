@@ -43,6 +43,28 @@ function parseSnapshot(value: string | null): unknown {
   if (value === null) return null;
   try { return JSON.parse(value) as unknown; } catch { return null; }
 }
+export function groupKitchenAmendmentEvents(events: KitchenAmendmentEventRow[]) {
+  const orderCorrections = new Map<string, Array<Record<string, unknown>>>();
+  const ticketCorrections = new Map<string, Array<Record<string, unknown>>>();
+  for (const event of events) {
+    const correction = {
+      id: event.id, amendment_id: event.amendment_row_id, event_index: event.event_index,
+      kind: event.event_kind, order_line_id: event.order_line_id,
+      before: parseSnapshot(event.before_snapshot_json),
+      after: parseSnapshot(event.after_snapshot_json), created_at: event.created_at,
+    };
+    if (event.ticket_id === null) {
+      const list = orderCorrections.get(event.order_id) ?? [];
+      list.push(correction);
+      orderCorrections.set(event.order_id, list);
+    } else {
+      const list = ticketCorrections.get(event.ticket_id) ?? [];
+      list.push(correction);
+      ticketCorrections.set(event.ticket_id, list);
+    }
+  }
+  return { orderCorrections, ticketCorrections };
+}
 
 export function registerKdsRoutes(app: Hono<AuthEnv>) {
   const guard = async (c: Context<AuthEnv>, next: () => Promise<void>) => {
@@ -137,25 +159,7 @@ export function registerKdsRoutes(app: Hono<AuthEnv>) {
       ORDER BY created_at ASC,amendment_row_id ASC,event_index ASC,id ASC`)
       .bind(p.businessId, p.outletId, ...orderIds, ...ticketIds)
       .all<KitchenAmendmentEventRow>();
-    const orderCorrections = new Map<string, Array<Record<string, unknown>>>();
-    const ticketCorrections = new Map<string, Array<Record<string, unknown>>>();
-    for (const event of eventRows.results) {
-      const correction = {
-        id: event.id, amendment_id: event.amendment_row_id, event_index: event.event_index,
-        kind: event.event_kind, order_line_id: event.order_line_id,
-        before: parseSnapshot(event.before_snapshot_json),
-        after: parseSnapshot(event.after_snapshot_json), created_at: event.created_at,
-      };
-      if (event.ticket_id === null) {
-        const list = orderCorrections.get(event.order_id) ?? [];
-        list.push(correction);
-        orderCorrections.set(event.order_id, list);
-      } else {
-        const list = ticketCorrections.get(event.ticket_id) ?? [];
-        list.push(correction);
-        ticketCorrections.set(event.ticket_id, list);
-      }
-    }
+    const { orderCorrections, ticketCorrections } = groupKitchenAmendmentEvents(eventRows.results);
     const tickets = page.map((ticket) => ({
       id: ticket.id, station: ticket.station, status: ticket.status,
       created_at: ticket.created_at, updated_at: ticket.updated_at,
