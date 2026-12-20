@@ -7,6 +7,7 @@
     "dev": "wrangler dev",
     "dev:pos": "vite --host 0.0.0.0",
     "build:pos": "vite build",
+    "build:android": "npm run build:pos && cap sync android",
     "typecheck": "tsc --noEmit && npm run typecheck:client && npm run typecheck:hub",
     "test": "tsx --test tests/*.test.ts",
     "typecheck:client": "tsc -p tsconfig.client.json --noEmit",
@@ -17,12 +18,14 @@
   },
   "dependencies": {
     "@aparajita/capacitor-secure-storage": "8.0.1",
+    "@capacitor/android": "^8.0.2",
     "@capacitor/core": "^8.0.2",
     "hono": "^4.7.2",
     "bonjour-service": "^1.3.0",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
+    "@capacitor/cli": "^8.0.2",
     "@cloudflare/workers-types": "^4.20250321.0",
     "tsx": "^4.20.6",
     "typescript": "^5.8.2",

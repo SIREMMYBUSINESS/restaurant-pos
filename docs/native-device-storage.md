@@ -15,16 +15,27 @@ The native adapter uses
 - iCloud Keychain synchronization: disabled for hub bearer credentials.
 - A missing or failing native plugin is a hard error; no browser fallback.
 
+## Android host build
+
+The repository now defines a Capacitor 8 application identity in
+`capacitor.config.ts`. The Android host is generated on a GitHub-hosted
+runner by the `Android debug build` workflow rather than committed as
+generated platform source. The workflow builds an unsigned debug APK and
+sets `android:allowBackup="false"` in the generated manifest so encrypted
+preferences cannot be restored without their non-portable Android Keystore
+key. Cleartext network traffic is also explicitly disabled.
+
+See [Android device build and physical-test preparation](android-device-build.md)
+for artifact retrieval and the two-device test plan.
+
 ## Native host requirements
 
-The host app must use Capacitor 8, install/sync the plugin, and build the
-Android/iOS projects. On Android, exclude the plugin's encrypted preferences
-from Auto Backup / device-transfer backups because the Keystore key is not
-portable. The native project must not enable backup of this credential store.
-Physical-device verification is still required for Keychain/Keystore access,
-app lifecycle, locked-device behaviour, and revocation.
+The native host must use Capacitor 8, install/sync the plugin, and build the
+Android/iOS projects. On Android, the encrypted plugin preferences must remain
+excluded from Auto Backup/device-transfer backups because the Keystore key is
+not portable. The Android workflow enforces backup disabled for its generated
+debug host.
 
-This repository change provides the application shell and plugin adapter; it
-does not create or install native projects, provision signing identities, or
-deploy an app. Until a native host is built and verified, browser-only POS
-pairing remains disabled.
+Physical-device verification is still required for Keychain/Keystore access,
+app lifecycle, locked-device behaviour, LAN discovery, TLS trust and revocation.
+The generated debug APK is not a signed release or production deployment.
