@@ -20,7 +20,8 @@ const css = `
 .pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 `;
 
-type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};\ntype SavedOrder = {id:string;order_number:string;order_type:'dine_in'|'takeaway'|'delivery';dining_table_id:string|null;notes:string|null;status:string;revision_number:number;total_minor:number;currency:string;created_at:string;lines:Array<{id:string;item_id:string;item_name_snapshot:string;quantity:number;unit_price_minor:number;line_total_minor:number;notes:string|null;modifiers:string[]}>};
+type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
+type SavedOrder = {id:string;order_number:string;order_type:'dine_in'|'takeaway'|'delivery';dining_table_id:string|null;notes:string|null;status:string;revision_number:number;total_minor:number;currency:string;created_at:string;lines:Array<{id:string;item_id:string;item_name_snapshot:string;quantity:number;unit_price_minor:number;line_total_minor:number;notes:string|null;modifiers:string[]}>};
 type Session = PosStaffSession;
 type Host = PosOrderKitchenHost;
 
@@ -105,7 +106,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
       cloudStatus:createCloudKdsStatusReconciler({apiBaseUrl,getAccessToken}),
       onLifecycleError:error=>console.error('Kitchen/cloud reconciliation remains queued',error),
     });
-    await host.start();\n    amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
+    await host.start();
+    amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
     const data=await response.json() as {items?:MenuItem[]};
