@@ -40,6 +40,9 @@ export class WaiterOrderCart {
     else this.draft.lines[index].quantity = quantity;
   }
   removeLine(lineId: string): void { this.draft.lines.splice(this.requireLine(lineId), 1); }
+  setLineModifiers(lineId: string, groups: ModifierGroup[], selectedOptionIds: string[]): void {
+    this.draft.lines[this.requireLine(lineId)].modifiers = this.validateModifiers(this.draft.lines[this.requireLine(lineId)].item_id, groups, selectedOptionIds);
+  }
   setLineNotes(lineId: string, notes: string | null): void { this.draft.lines[this.requireLine(lineId)].notes = notes?.slice(0, 500) ?? null; }
   setOrderDetails(details: Partial<Pick<OrderDraft, 'order_type' | 'dining_table_id' | 'notes'>>): void {
     const next = { ...this.draft, ...details }; this.validateDraft(next); this.draft = next;
@@ -86,7 +89,7 @@ export interface CorrectionAuthorizer {
 export type OrderCorrection = {
   amendment_id: string; order_id: string; expected_revision: number; correction_type: 'replace_order';
   replacement: OrderDraft; authorized_by: string; authorized_role: 'owner' | 'manager';
-  authorized_at: string; authorization_mode: 'online' | 'offline'; sync_state: 'pending_sync';
+  authorized_at: string; reason: string; authorization_mode: 'online' | 'offline'; sync_state: 'pending_sync';
 };
 /** Produces a pending amendment only; it never mutates the accepted cloud order. */
 export async function authorizeOrderCorrection(input: {
@@ -103,7 +106,7 @@ export async function authorizeOrderCorrection(input: {
     amendment_id: crypto.randomUUID(), order_id: input.orderId, expected_revision: input.expectedRevision,
     correction_type: 'replace_order', replacement: structuredClone(input.replacement),
     authorized_by: auth.actor.staff_user_id, authorized_role: authorizedRole,
-    authorized_at: auth.authorized_at, authorization_mode: auth.verified_offline ? 'offline' : 'online',
+    authorized_at: auth.authorized_at, reason: input.reason.trim().slice(0, 500), authorization_mode: auth.verified_offline ? 'offline' : 'online',
     sync_state: 'pending_sync',
   };
 }
