@@ -63,7 +63,7 @@ function fixture(role: 'owner' | 'manager' | 'cashier' | 'waiter' | 'kitchen' = 
     ['line-1','biz-1','order-1','item-1','Jollof Rice',2,500,1000]);
   run('INSERT INTO kitchen_tickets (id,business_id,outlet_id,order_id,station,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',
     ['ticket-1','biz-1','out-1','order-1','kitchen','queued','2026-12-19T10:00:00.000Z','2026-12-19T10:00:00.000Z']);
-  run('INSERT INTO kitchen_ticket_lines (business_id,ticket_id,order_line_id,quantity) VALUES (?,?,?,?)', ['biz-1','ticket-1','line-1',2]);
+  run('INSERT INTO kitchen_ticket_lines (business_id,ticket_id,order_line_id,quantity,item_name_snapshot,notes_snapshot,preparation_station_snapshot,modifiers_snapshot_json) VALUES (?,?,?,?,?,?,?,?)', ['biz-1','ticket-1','line-1',2,'Jollof Rice',null,'kitchen','[]']);
   run('INSERT INTO kitchen_tickets (id,business_id,outlet_id,order_id,station,status) VALUES (?,?,?,?,?,?)',
     ['ticket-other','biz-1','out-2','order-1','kitchen','queued']);
   const app = new Hono<AuthEnv>();
