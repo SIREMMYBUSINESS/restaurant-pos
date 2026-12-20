@@ -268,8 +268,11 @@ export function registerOrderRoutes(app: Hono<AuthEnv>) {
       statements.push(db.prepare(`INSERT INTO kitchen_tickets(id,business_id,outlet_id,order_id,station,status)
         VALUES (?,?,?,?,?,'queued')`).bind(ticketId, p.businessId, p.outletId, orderId, station));
       for (const ticketLine of lines) {
-        statements.push(db.prepare(`INSERT INTO kitchen_ticket_lines(business_id,ticket_id,order_line_id,quantity)
-          VALUES (?,?,?,?)`).bind(p.businessId, ticketId, ticketLine.orderLineId, ticketLine.quantity));
+        statements.push(db.prepare(`INSERT INTO kitchen_ticket_lines(business_id,ticket_id,order_line_id,quantity,item_name_snapshot,notes_snapshot,preparation_station_snapshot,modifiers_snapshot_json)
+          VALUES (?,?,?,?,?,?,?,?)`).bind(p.businessId, ticketId, ticketLine.orderLineId, ticketLine.quantity,
+            prepared.find((line,index)=>orderLineIds[index]===ticketLine.orderLineId)!.item.name,
+            prepared.find((line,index)=>orderLineIds[index]===ticketLine.orderLineId)!.notes,
+            station, JSON.stringify(prepared.find((line,index)=>orderLineIds[index]===ticketLine.orderLineId)!.selected.map(option=>({name:option.name,price_delta_minor:option.price_delta_minor})))));
       }
     }
     statements.push(db.prepare(`INSERT INTO audit_events

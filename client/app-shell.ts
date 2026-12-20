@@ -130,7 +130,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
         if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
         const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
         try{
-          const tickets=await transport.list();
+          let localAvailable=true;
+          const tickets=await transport.list().catch(error=>{localAvailable=false;status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
           for(const ticket of tickets){
             const card=doc.createElement('article');card.className='pos-card';
             const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
@@ -149,7 +150,58 @@ export function mountPosApplication(root: HTMLElement): () => void {
             }
             list.append(card);
           }
-          if(!tickets.length)status(list,'No kitchen tickets yet.');
+          if(localAvailable&&!tickets.length)status(list,'No local kitchen tickets yet.');
+          // Cloud KDS is authoritative for accepted orders. Render its immutable
+          // original lines and append-only correction feed alongside local drafts.
+          try{
+            const cloudResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
+              headers:{authorization:'Bearer '+session!.token},cache:'no-store'
+            });
+            if(!cloudResponse.ok)throw new Error('Cloud KDS request failed ('+cloudResponse.status+').');
+            const cloudData=await cloudResponse.json() as {tickets?:Array<{
+              id:string;station:string;status:string;order:{number:string;type:string;table_name:string|null;
+                corrections?:Array<Record<string,unknown>>};
+              lines:Array<{item_name:string;quantity:number;notes:string|null;modifiers:Array<{name:string;price_delta_minor:number}>}>;
+              corrections?:Array<Record<string,unknown>>;
+            }>};
+            const cloudTickets=Array.isArray(cloudData.tickets)?cloudData.tickets:[];
+            const heading=doc.createElement('h3');heading.textContent='Accepted cloud orders';list.append(heading);
+            const correctionText=(event:Record<string,unknown>)=>{
+              const label=typeof event.label==='string'?event.label:'UPDATED';
+              const actor=event.actor as {display_name?:string;role?:string}|null;
+              const before=event.before===null?'':JSON.stringify(event.before);
+              const after=event.after===null?'':JSON.stringify(event.after);
+              return label+' · '+(actor?.display_name??'Staff')+' · '+String(event.created_at??'')+
+                (before?'\\nBefore: '+before:'')+(after?'\\nAfter: '+after:'');
+            };
+            for(const ticket of cloudTickets){
+              const card=doc.createElement('article');card.className='pos-card';
+              const title=doc.createElement('h3');
+              title.textContent=ticket.order.number+' · '+ticket.station.toUpperCase()+' · '+ticket.status.toUpperCase();
+              card.append(title);
+              const orderInfo=doc.createElement('p');
+              orderInfo.textContent=ticket.order.type.replace('_',' ')+(ticket.order.table_name?' · Table '+ticket.order.table_name:'');
+              card.append(orderInfo);
+              for(const line of ticket.lines){
+                const p=doc.createElement('p');
+                p.textContent=line.quantity+' × '+line.item_name+(line.notes?' — '+line.notes:'')+
+                  (line.modifiers.length?' · '+line.modifiers.map(m=>m.name).join(', '):'');
+                card.append(p);
+              }
+              const corrections=[...(ticket.order.corrections??[]),...(ticket.corrections??[])];
+              if(corrections.length){
+                const section=doc.createElement('section');
+                const heading=doc.createElement('strong');heading.textContent='Corrections';section.append(heading);
+                for(const event of corrections){
+                  const entry=doc.createElement('p');entry.className='pos-status';
+                  entry.textContent=correctionText(event);section.append(entry);
+                }
+                card.append(section);
+              }
+              list.append(card);
+            }
+            if(!cloudTickets.length)status(list,'No accepted cloud kitchen tickets.');
+          }catch(error){status(list,error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets.');}
         }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
       };
       const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
