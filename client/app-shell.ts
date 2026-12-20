@@ -322,7 +322,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             select.addEventListener('change',()=>{
               const selected=new Set(line.modifiers.map(m=>m.id));
               for(const option of group.options)selected.delete(option.id);
-              for(const option of [...select.selectedOptions])selected.add(option.value);
+              for(const option of Array.from(select.selectedOptions))selected.add(option.value);
               try{correctionCart.setLineModifiers(line.line_id,modifierGroups,[...selected]);}catch(e){savedStatus.textContent=e instanceof Error?e.message:'Invalid modifiers.';select.value='';}
             });
             label.append(select);card.append(label);
@@ -350,7 +350,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       itemSelect.addEventListener('change',renderAddModifiers);
       const add=doc.createElement('button');add.textContent='Add item';add.addEventListener('click',()=>{
         const item=menu.find(row=>row.id===itemSelect.value);if(!item)return;
-        const selected=[...addModifierPanel.querySelectorAll('select')].flatMap(select=>[...(select as HTMLSelectElement).selectedOptions].map(option=>option.value));
+        const selected=Array.from(addModifierPanel.querySelectorAll('select')).flatMap(select=>Array.from((select as HTMLSelectElement).selectedOptions).map(option=>option.value));
         try{correctionCart.addItem(item,modifierGroups,selected);renderLines();itemSelect.value='';addModifierPanel.replaceChildren();}
         catch(e){savedStatus.textContent=e instanceof Error?e.message:'Could not add item.';}
       });
