@@ -83,10 +83,18 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
         unit_price_minor:number;line_total_minor:number;notes:string|null}>();
     const lineRows=lines.results??[],lineIds=lineRows.map(x=>x.id),byLine=new Map<string,string[]>();
     if(lineIds.length){
-      const lm=lineIds.map(()=>'?').join(',');
-      const mods=await db.prepare(`SELECT order_line_id,option_id FROM order_line_modifiers
-        WHERE business_id=? AND order_line_id IN (${lm}) ORDER BY order_line_id,id`)
-        .bind(p.businessId,...lineIds).all<{order_line_id:string;option_id:string}>();
+      const mods=await db.prepare(`SELECT olm.order_line_id,olm.option_id FROM order_line_modifiers olm
+        WHERE olm.business_id=? AND olm.order_line_id IN (
+          SELECT l.id FROM order_lines l
+          WHERE l.business_id=? AND l.order_id IN (
+            SELECT o.id FROM orders o WHERE o.business_id=? AND o.outlet_id=?
+              AND o.status IN ('open','submitted')
+              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
+              AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
+            ORDER BY o.created_at DESC,o.id DESC LIMIT 50
+          )
+        ) ORDER BY olm.order_line_id,olm.id`)
+        .bind(p.businessId,p.businessId,p.businessId,p.outletId).all<{order_line_id:string;option_id:string}>();
       for(const m of mods.results??[]){const a=byLine.get(m.order_line_id)??[];a.push(m.option_id);byLine.set(m.order_line_id,a);}
     }
     return c.json({orders:orders.map(order=>({...order,lines:lineRows.filter(line=>line.order_id===order.id)
