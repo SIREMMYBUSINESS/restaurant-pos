@@ -5,6 +5,9 @@ import { IndexedDbOrderOutbox } from './offline/order-outbox';
 import { FetchLocalKitchenTransport, IndexedDbLocalKitchenStore, LocalKitchenCoordinator } from './offline/local-kitchen';
 import { PosOrderKitchenHost, createCloudKdsStatusReconciler, createCloudKdsTicketResolver } from './offline/pos-order-kitchen-host';
 import type { KitchenStatus, LocalKitchenOrder } from '../src/local-kitchen-hub';
+import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, type ModifierGroup } from './order-entry';
+import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
+import { sendClaimedAmendment } from './offline/amendment-sync';
 
 const css = `
 :root{font-family:system-ui,sans-serif;color:#172554;background:#f8fafc}*{box-sizing:border-box}
@@ -17,7 +20,7 @@ const css = `
 .pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 `;
 
-type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
+type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};\ntype SavedOrder = {id:string;order_number:string;order_type:'dine_in'|'takeaway'|'delivery';dining_table_id:string|null;notes:string|null;status:string;revision_number:number;total_minor:number;currency:string;created_at:string;lines:Array<{id:string;item_id:string;item_name_snapshot:string;quantity:number;unit_price_minor:number;line_total_minor:number;notes:string|null;modifiers:string[]}>};
 type Session = PosStaffSession;
 type Host = PosOrderKitchenHost;
 
@@ -29,7 +32,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
-  let menu:MenuItem[]=[];
+  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined;
   const cart=new Map<string,number>();
   const cleanup=()=>{disposed=true;host?.stop();root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
@@ -102,7 +105,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       cloudStatus:createCloudKdsStatusReconciler({apiBaseUrl,getAccessToken}),
       onLifecycleError:error=>console.error('Kitchen/cloud reconciliation remains queued',error),
     });
-    await host.start();
+    await host.start();\n    amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
     const data=await response.json() as {items?:MenuItem[]};
@@ -250,7 +253,139 @@ export function mountPosApplication(root: HTMLElement): () => void {
       }catch(error){state.textContent=error instanceof Error?error.message:'Could not save order.';}
       finally{save.disabled=false;}
     });
-    cartPanel.append(save);panel.append(cartPanel);content.replaceChildren(panel);
+    cartPanel.append(save);panel.append(cartPanel);
+
+    const savedPanel=doc.createElement('section');savedPanel.className='pos-card';
+    savedPanel.append(Object.assign(doc.createElement('h2'),{textContent:'Saved orders — corrections'}));
+    const savedStatus=status(savedPanel,'Corrections require an online owner or manager session and a fresh PIN for every submission.');
+    const savedList=doc.createElement('div');savedList.className='pos-grid';savedPanel.append(savedList);
+    const amendmentScope:AmendmentScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
+    const renderOutbox=async()=>{
+      if(!amendmentOutbox)return;
+      const rows=await amendmentOutbox.list(amendmentScope);
+      const pending=rows.filter(row=>row.state==='pending'||row.state==='blocked');
+      const queue=doc.createElement('div');queue.className='pos-card';
+      queue.append(Object.assign(doc.createElement('h3'),{textContent:'Correction sync status'}));
+      for(const row of rows){
+        const entry=doc.createElement('p');entry.className='pos-status';
+        entry.textContent=row.amendment.order_id+' · '+row.state.toUpperCase()+(row.lastError?' · '+row.lastError:'');
+        queue.append(entry);
+      }
+      if(!rows.length)status(queue,'No saved-order corrections queued.');
+      const retry=doc.createElement('button');retry.textContent='Retry oldest pending correction';retry.disabled=!pending.some(row=>row.state==='pending')||session!.role!=='owner'&&session!.role!=='manager';
+      retry.addEventListener('click',async()=>{
+        const pin=doc.defaultView?.prompt('Re-enter the existing owner/manager PIN to retry this correction (6–12 digits).')??'';
+        if(!/^\\d{6,12}$/.test(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
+        const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
+        if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
+        const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
+          record:claimed,leaseToken,outbox:amendmentOutbox!});
+        savedStatus.textContent=result.message;await renderOutbox();
+      });
+      queue.append(retry);savedPanel.append(queue);
+    };
+    const renderCorrectionEditor=(order:SavedOrder)=>{
+      const editor=doc.createElement('section');editor.className='pos-card';
+      editor.append(Object.assign(doc.createElement('h3'),{textContent:'Correct '+order.order_number+' · revision '+order.revision_number}));
+      const canAuthorize=session!.role==='owner'||session!.role==='manager';
+      if(!canAuthorize)status(editor,'A manager or owner must sign in on this paired device before saved-order corrections can be authorized.');
+      const initialLines=order.lines.map(line=>{
+        const options=modifierGroups.flatMap(group=>group.options).filter(option=>line.modifiers.includes(option.id));
+        return {line_id:line.id,item_id:line.item_id,item_name:line.item_name_snapshot,quantity:line.quantity,
+          unit_price_minor:line.unit_price_minor,modifiers:options,notes:line.notes};
+      });
+      const correctionCart=new WaiterOrderCart({order_type:order.order_type,dining_table_id:order.dining_table_id,
+        notes:order.notes,lines:initialLines});
+      const type=doc.createElement('select');
+      for(const value of ['takeaway','dine_in','delivery'] as const){const option=doc.createElement('option');option.value=value;option.textContent=value.replace('_',' ');type.append(option);}
+      type.value=order.order_type;
+      const table=doc.createElement('input');table.placeholder='Dining table ID';table.value=order.dining_table_id??'';
+      const orderNotes=doc.createElement('textarea');orderNotes.placeholder='Order notes';orderNotes.value=order.notes??'';
+      editor.append(type,table,orderNotes);
+      const linesPanel=doc.createElement('div');linesPanel.className='pos-grid';editor.append(linesPanel);
+      const renderLines=()=>{
+        linesPanel.replaceChildren();
+        for(const line of correctionCart.snapshot().lines){
+          const card=doc.createElement('article');card.className='pos-card';
+          card.append(Object.assign(doc.createElement('strong'),{textContent:line.item_name}));
+          const qty=doc.createElement('input');qty.type='number';qty.min='0';qty.max='999';qty.value=String(line.quantity);qty.setAttribute('aria-label','Quantity');
+          qty.addEventListener('change',()=>{try{correctionCart.setQuantity(line.line_id,Number(qty.value));renderLines();}catch(e){savedStatus.textContent=e instanceof Error?e.message:'Invalid quantity.';}});
+          card.append(qty);
+          const note=doc.createElement('textarea');note.value=line.notes??'';note.placeholder='Preparation notes';note.addEventListener('change',()=>correctionCart.setLineNotes(line.line_id,note.value||null));card.append(note);
+          for(const group of modifierGroups.filter(g=>g.item_ids.includes(line.item_id))){
+            const label=doc.createElement('label');label.textContent=group.name;
+            const select=doc.createElement('select');select.multiple=true;
+            for(const option of group.options){const opt=doc.createElement('option');opt.value=option.id;opt.textContent=option.name;opt.selected=line.modifiers.some(m=>m.id===option.id);select.append(opt);}
+            select.addEventListener('change',()=>{
+              const selected=new Set(line.modifiers.map(m=>m.id));
+              for(const option of group.options)selected.delete(option.id);
+              for(const option of [...select.selectedOptions])selected.add(option.value);
+              try{correctionCart.setLineModifiers(line.line_id,modifierGroups,[...selected]);}catch(e){savedStatus.textContent=e instanceof Error?e.message:'Invalid modifiers.';select.value='';}
+            });
+            label.append(select);card.append(label);
+          }
+          const remove=doc.createElement('button');remove.textContent='Remove item';remove.addEventListener('click',()=>{correctionCart.removeLine(line.line_id);renderLines();});card.append(remove);
+          linesPanel.append(card);
+        }
+      };
+      renderLines();
+      const addRow=doc.createElement('div');addRow.className='pos-row';
+      const itemSelect=doc.createElement('select');
+      const placeholder=doc.createElement('option');placeholder.value='';placeholder.textContent='Add menu item';itemSelect.append(placeholder);
+      for(const item of menu){const option=doc.createElement('option');option.value=item.id;option.textContent=item.name;itemSelect.append(option);}
+      const add=doc.createElement('button');add.textContent='Add item';add.addEventListener('click',()=>{
+        const item=menu.find(row=>row.id===itemSelect.value);if(!item)return;
+        try{correctionCart.addItem(item,modifierGroups,[]);renderLines();itemSelect.value='';}
+        catch(e){savedStatus.textContent=e instanceof Error?e.message:'Could not add item.';}
+      });
+      addRow.append(itemSelect,add);editor.append(addRow);
+      const submit=doc.createElement('button');submit.textContent='Submit correction';submit.disabled=!canAuthorize;
+      submit.addEventListener('click',async()=>{
+        submit.disabled=true;
+        try{
+          correctionCart.setOrderDetails({order_type:type.value as SavedOrder['order_type'],
+            dining_table_id:type.value==='dine_in'?table.value.trim():null,notes:orderNotes.value||null});
+          const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
+          if(!reason.trim())throw new Error('A correction reason is required.');
+          const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
+          if(!/^\\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
+          const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
+            verified_offline:false,authorized_at:new Date().toISOString()};}};
+          const amendment=await authorizeOrderCorrection({orderId:order.id,expectedRevision:order.revision_number,
+            replacement:correctionCart.snapshot(),reason,authorizer});
+          const row=await amendmentOutbox!.enqueue(amendmentScope,amendment);
+          const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
+          if(!claimed||claimed.amendment.amendment_id!==row.amendment.amendment_id)throw new Error('Correction queued; another earlier correction must sync first.');
+          const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
+            record:claimed,leaseToken,outbox:amendmentOutbox!});
+          savedStatus.textContent=result.message;await renderOutbox();
+          if(result.state==='accepted'){editor.remove();await refreshSavedOrders();}
+        }catch(error){savedStatus.textContent=error instanceof Error?error.message:'Correction could not be submitted.';}
+        finally{submit.disabled=false;}
+      });
+      editor.append(submit);savedPanel.append(editor);
+    };
+    const refreshSavedOrders=async()=>{
+      savedList.replaceChildren();
+      const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
+      if(!response.ok)throw new Error('Saved orders request failed ('+response.status+').');
+      const data=await response.json() as {orders?:SavedOrder[]};
+      const orders=Array.isArray(data.orders)?data.orders:[];
+      if(!orders.length)status(savedList,'No open, unpaid saved orders are available for correction.');
+      for(const order of orders){
+        const card=doc.createElement('article');card.className='pos-card';
+        card.append(Object.assign(doc.createElement('strong'),{textContent:order.order_number+' · '+order.status.toUpperCase()}));
+        status(card,order.order_type.replace('_',' ')+' · revision '+order.revision_number+' · '+(order.total_minor/100).toFixed(2)+' '+order.currency);
+        for(const line of order.lines)status(card,line.quantity+' × '+line.item_name_snapshot);
+        const edit=doc.createElement('button');edit.textContent='Correct saved order';edit.addEventListener('click',()=>renderCorrectionEditor(order));card.append(edit);savedList.append(card);
+      }
+    };
+    const refreshSaved=doc.createElement('button');refreshSaved.textContent='Refresh saved orders';
+    refreshSaved.addEventListener('click',()=>void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';}));
+    savedPanel.append(refreshSaved);panel.append(savedPanel);content.replaceChildren(panel);
+    void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';});
+    void renderOutbox();
+
   };
   renderPairing();
   return cleanup;
