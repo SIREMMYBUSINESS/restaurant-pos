@@ -32,4 +32,4 @@ Original ticket-line rows and their snapshots are not rewritten. The KDS event f
 
 ## Explicit limits
 
-This API does not amend orders with any recorded payment or issued receipt. It does not support changing an existing line's menu item in place; use remove + add. This implementation is a server API/read-model slice; client-side waiter amendment submission and visible KDS screen rendering remain follow-up integration work. Apply migrations only through the separately approved deployment process; CI uses isolated in-memory SQLite.
+This API does not amend orders with any recorded payment or issued receipt. It does not support changing an existing line's menu item in place; use remove + add. The kitchen client now renders accepted cloud tickets and their correction feed alongside local kitchen drafts. Client-side waiter amendment submission remains a follow-up integration slice. Apply migrations only through the separately approved deployment process; CI uses isolated in-memory SQLite.
