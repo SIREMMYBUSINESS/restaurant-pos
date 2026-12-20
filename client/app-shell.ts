@@ -153,7 +153,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           // Cloud KDS is authoritative for accepted orders. Render its immutable
           // original lines and append-only correction feed alongside local drafts.
           try{
-            const cloudResponse=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
+            const cloudResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
               headers:{authorization:'Bearer '+session!.token},cache:'no-store'
             });
             if(!cloudResponse.ok)throw new Error('Cloud KDS request failed ('+cloudResponse.status+').');
