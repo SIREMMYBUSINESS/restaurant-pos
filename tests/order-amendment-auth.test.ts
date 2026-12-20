@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -39,7 +38,7 @@ function seed(db: TestDb) {
 }
 describe('online saved-order amendment PIN reauthorization', () => {
   it('accepts only a current owner/manager PIN on the authenticated, active device', async () => {
-    const db = new TestDb();
+    const db = new TestDb(); seed(db);
     const encoded = await hashStaffPin('481592');
     db.raw.prepare("UPDATE staff_users SET pin_hash=? WHERE id='staff'").run(encoded);
     const result = await reauthorizeSavedOrderAmendment(db as unknown as D1Database, principal, '481592');
