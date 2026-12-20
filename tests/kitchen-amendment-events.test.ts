@@ -53,9 +53,10 @@ describe('append-only kitchen amendment event ledger', () => {
     const original = db.raw.prepare("SELECT ticket_id,order_line_id,quantity FROM kitchen_ticket_lines WHERE business_id='biz'").get() as {
       ticket_id: string; order_line_id: string; quantity: number;
     };
-    assert.deepEqual(original, { ticket_id: 'ticket', order_line_id: 'line', quantity: 1 });
-    const event = db.raw.prepare("SELECT event_kind,before_snapshot_json,after_snapshot_json FROM kitchen_amendment_events").get();
-    assert.deepEqual(event, { event_kind: 'quantity_changed', before_snapshot_json: '{"quantity":1}', after_snapshot_json: '{"quantity":2}' });
+    // node:sqlite returns null-prototype row objects; normalize before strict comparison.
+    assert.deepEqual({ ...original }, { ticket_id: 'ticket', order_line_id: 'line', quantity: 1 });
+    const event = db.raw.prepare("SELECT event_kind,before_snapshot_json,after_snapshot_json FROM kitchen_amendment_events").get() as Record<string, unknown>;
+    assert.deepEqual({ ...event }, { event_kind: 'quantity_changed', before_snapshot_json: '{"quantity":1}', after_snapshot_json: '{"quantity":2}' });
     db.close();
   });
   it('rejects event updates and deletes', () => {
