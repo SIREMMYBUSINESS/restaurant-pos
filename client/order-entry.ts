@@ -95,7 +95,9 @@ export async function authorizeOrderCorrection(input: {
   if (!input.orderId || !Number.isSafeInteger(input.expectedRevision) || input.expectedRevision < 1)
     throw new TypeError('order ID and positive expected revision are required');
   const auth = await input.authorizer.authorize({ reason: input.reason.slice(0, 500), order_id: input.orderId });
-  if (!auth.actor.staff_user_id || !['owner', 'manager'].includes(auth.actor.role)) throw new Error('owner_or_manager_authorization_required');
+  const authorizedRole = auth.actor.role;
+  if (!auth.actor.staff_user_id || (authorizedRole !== 'owner' && authorizedRole !== 'manager'))
+    throw new Error('owner_or_manager_authorization_required');
   if (!Number.isFinite(Date.parse(auth.authorized_at))) throw new Error('authorization_timestamp_invalid');
   return {
     amendment_id: crypto.randomUUID(), order_id: input.orderId, expected_revision: input.expectedRevision,
