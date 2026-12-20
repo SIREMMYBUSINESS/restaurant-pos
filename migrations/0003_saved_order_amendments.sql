@@ -58,4 +58,10 @@ WHEN NEW.revision_number <> OLD.revision_number
 BEGIN
   SELECT CASE WHEN NEW.revision_number <> OLD.revision_number + 1
     THEN RAISE(ABORT, 'order revision must advance exactly one step') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM order_amendments a
+    WHERE a.business_id=OLD.business_id AND a.order_id=OLD.id
+      AND a.expected_revision=OLD.revision_number
+      AND a.resulting_revision=NEW.revision_number
+  ) THEN RAISE(ABORT, 'order revision requires a matching amendment ledger entry') END;
 END;
