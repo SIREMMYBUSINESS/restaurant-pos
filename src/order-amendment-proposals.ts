@@ -170,6 +170,18 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         .bind(proposalId,p.businessId,p.outletId,orderId,body.proposal_uuid,p.staffUserId,p.deviceId,
           body.expected_revision,canonical,payloadHash,nowIso,nowIso,expiry).run();
     } catch {
+      const replay = await db.prepare(`SELECT id,outlet_id,order_id,payload_hash,state,created_at,expires_at,expected_revision
+        FROM order_amendment_proposals
+        WHERE business_id=? AND requester_device_id=? AND proposal_uuid=?`)
+        .bind(p.businessId,p.deviceId,body.proposal_uuid)
+        .first<{id:string;outlet_id:string;order_id:string;payload_hash:string;state:string;created_at:string;expires_at:string;expected_revision:number}>();
+      if (replay) {
+        if (replay.outlet_id !== p.outletId || replay.order_id !== orderId || replay.payload_hash !== payloadHash)
+          return fail(c,409,'proposal UUID was already used with a different payload');
+        return c.json({proposal_id:replay.id,proposal_uuid:body.proposal_uuid,order_id:orderId,
+          expected_revision:replay.expected_revision,state:replay.state,created_at:replay.created_at,
+          expires_at:replay.expires_at,replayed:true});
+      }
       const conflict = await db.prepare(`SELECT id FROM order_amendment_proposals
         WHERE business_id=? AND order_id=? AND state='awaiting_manager'`)
         .bind(p.businessId,orderId).first<{id:string}>();
