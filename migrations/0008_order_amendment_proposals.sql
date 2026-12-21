@@ -55,3 +55,33 @@ BEFORE DELETE ON order_amendment_proposals
 BEGIN
   SELECT RAISE(ABORT, 'amendment proposals cannot be deleted');
 END;
+
+-- Recheck all authoritative preconditions at insertion time to close the
+-- read-then-write race with order settlement, revision changes and revocation.
+CREATE TRIGGER trg_amendment_proposal_insert_guard
+BEFORE INSERT ON order_amendment_proposals
+BEGIN
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM orders o
+    WHERE o.business_id=NEW.business_id AND o.outlet_id=NEW.outlet_id
+      AND o.id=NEW.order_id AND o.revision_number=NEW.expected_revision
+      AND o.status IN ('open','submitted')
+  ) THEN RAISE(ABORT, 'proposal order is missing, stale or ineligible') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM payments p
+    WHERE p.business_id=NEW.business_id AND p.order_id=NEW.order_id AND p.status='recorded'
+  ) THEN RAISE(ABORT, 'orders with recorded payments cannot be proposed') END;
+  SELECT CASE WHEN EXISTS (
+    SELECT 1 FROM receipt_issuances r
+    WHERE r.business_id=NEW.business_id AND r.outlet_id=NEW.outlet_id AND r.order_id=NEW.order_id
+  ) THEN RAISE(ABORT, 'orders with issued receipts cannot be proposed') END;
+  SELECT CASE WHEN NOT EXISTS (
+    SELECT 1 FROM staff_users u
+    JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id
+    JOIN pos_devices d ON d.business_id=u.business_id AND d.staff_user_id=u.id
+    WHERE u.business_id=NEW.business_id AND u.id=NEW.requester_user_id
+      AND u.status='active' AND u.role IN ('waiter','cashier')
+      AND a.outlet_id=NEW.outlet_id AND d.id=NEW.requester_device_id
+      AND d.outlet_id=NEW.outlet_id AND d.revoked_at IS NULL
+  ) THEN RAISE(ABORT, 'proposal requester or paired device is not active at this outlet') END;
+END;
