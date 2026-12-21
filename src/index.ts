@@ -4,6 +4,7 @@ import { registerAuthRoutes, type AuthEnv } from './auth';
 import { registerCatalogRoutes } from './catalog';
 import { registerOrderRoutes } from './orders';
 import { registerOrderAmendmentRoutes } from './order-amendments';
+import { registerOrderAmendmentProposalRoutes } from './order-amendment-proposals';
 import { registerKdsRoutes } from './kds';
 
 const app = new Hono<AuthEnv>();
@@ -23,6 +24,7 @@ registerAuthRoutes(app);
 registerCatalogRoutes(app);
 registerOrderRoutes(app);
 registerOrderAmendmentRoutes(app);
+registerOrderAmendmentProposalRoutes(app);
 registerKdsRoutes(app);
 
 app.get('/', (c) => c.json({
