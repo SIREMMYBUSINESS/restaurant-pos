@@ -8,6 +8,7 @@ import type { KitchenStatus, LocalKitchenOrder } from '../src/local-kitchen-hub'
 import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, type ModifierGroup } from './order-entry';
 import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
 import { sendClaimedAmendment } from './offline/amendment-sync';
+import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -42,11 +43,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
-  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined;
+  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined;
+  let currentSavedOrders:SavedOrder[]=[];
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
-  const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -119,6 +121,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     });
     await host.start();
     amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
+    proposalOutbox=new IndexedDbProposalOutbox();await proposalOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
     const data=await response.json() as {items?:MenuItem[];modifier_groups?:ModifierGroup[]};
@@ -132,7 +135,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
-      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;
+      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
       session=undefined;cart.clear();renderLogin();
     });
@@ -321,11 +324,177 @@ export function mountPosApplication(root: HTMLElement): () => void {
       });
       queue.append(retry);outboxPanel.replaceChildren(queue);
     };
+    const proposalScope:ProposalScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
+    const proposalPanel=doc.createElement('section');proposalPanel.className='pos-card';
+    proposalPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Waiter correction proposals'}));
+    const proposalStatus=status(proposalPanel,'Proposals stay local as PENDING SYNC until the server accepts submission. No PIN is stored.');
+    const proposalRows=doc.createElement('div');proposalRows.className='pos-grid';proposalPanel.append(proposalRows);
+    const sendProposal=async(row:ProposalRecord)=>{
+      try{
+        const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
+          method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+          body:JSON.stringify(row.proposal),cache:'no-store',
+        });
+        const result=await response.json() as {proposal_id?:string;state?:string;expires_at?:string;error?:string};
+        if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
+        const state=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
+          result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
+        await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{
+          state,serverProposalId:result.proposal_id??row.serverProposalId,expiresAt:result.expires_at,
+        });
+        proposalStatus.textContent=state==='awaiting_manager'?'AWAITING MANAGER — proposal is on the server and ready for review.':
+          'Proposal status: '+state.toUpperCase()+'.';
+      }catch(error){
+        await proposalOutbox!.markPendingSync(proposalScope,row.proposal.proposal_uuid,error instanceof Error?error.message:'network error');
+        proposalStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal could not be sent.');
+      }
+      await renderProposalOutbox();
+    };
+    const renderProposalOutbox=async()=>{
+      if(!proposalOutbox)return;
+      const rows=await proposalOutbox.list(proposalScope);proposalRows.replaceChildren();
+      if(!rows.length){status(proposalRows,'No waiter correction proposals on this terminal.');return;}
+      for(const row of rows){
+        const card=doc.createElement('article');card.className='pos-card';
+        card.append(Object.assign(doc.createElement('strong'),{textContent:row.proposal.order_id+' · '+row.state.replace('_',' ').toUpperCase()}));
+        status(card,'Reason: '+row.proposal.reason+(row.expiresAt?' · Expires '+new Date(row.expiresAt).toLocaleString():'')+(row.lastError?' · '+row.lastError:''));
+        if(row.state==='pending_sync'||row.state==='draft'){
+          const retry=doc.createElement('button');retry.textContent='Retry proposal submission';
+          retry.addEventListener('click',()=>void sendProposal(row));card.append(retry);
+        }else if(row.state==='awaiting_manager'&&row.serverProposalId){
+          const refresh=doc.createElement('button');refresh.textContent='Refresh decision status';
+          refresh.addEventListener('click',async()=>{
+            refresh.disabled=true;
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
+                headers:{authorization:'Bearer '+session!.token},cache:'no-store',
+              });
+              const result=await response.json() as {state?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Proposal status request failed.');
+              if(['accepted','rejected','expired','stale','cancelled'].includes(result.state??'')){
+                await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{state:result.state as 'accepted'|'rejected'|'expired'|'stale'|'cancelled'});
+                proposalStatus.textContent='Proposal '+result.state!.toUpperCase()+'.';
+                await refreshSavedOrders();
+              }else proposalStatus.textContent='AWAITING MANAGER — no decision has been recorded yet.';
+              await renderProposalOutbox();
+            }catch(error){proposalStatus.textContent=error instanceof Error?error.message:'Could not refresh proposal status.';}
+            finally{refresh.disabled=false;}
+          });card.append(refresh);
+          const cancel=doc.createElement('button');cancel.textContent='Cancel proposal';
+          cancel.addEventListener('click',async()=>{
+            cancel.disabled=true;
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!)+'/cancel',{
+                method:'POST',headers:{authorization:'Bearer '+session!.token},cache:'no-store',
+              });
+              const result=await response.json() as {state?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Could not cancel proposal.');
+              await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{state:result.state==='cancelled'?'cancelled':'expired'});
+              await renderProposalOutbox();
+            }catch(error){proposalStatus.textContent=error instanceof Error?error.message:'Could not cancel proposal.';}
+            finally{cancel.disabled=false;}
+          });
+          card.append(cancel);
+        }
+        proposalRows.append(card);
+      }
+    };
+    const managerPanel=doc.createElement('section');managerPanel.className='pos-card';
+    managerPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Manager approval queue'}));
+    const managerStatus=status(managerPanel,'A waiter or cashier keeps this terminal session active. A manager enters their own ID and fresh PIN to review proposals.');
+    const managerForm=doc.createElement('form');managerForm.className='pos-order-fields';
+    const managerIdLabel=doc.createElement('label');managerIdLabel.textContent='Manager / owner staff ID';
+    const managerId=doc.createElement('input');managerId.required=true;managerIdLabel.append(managerId);
+    const managerPinLabel=doc.createElement('label');managerPinLabel.textContent='Manager PIN (6–12 digits)';
+    const managerPin=doc.createElement('input');managerPin.type='password';managerPin.inputMode='numeric';managerPin.minLength=6;managerPin.maxLength=12;managerPin.required=true;managerPinLabel.append(managerPin);
+    const loadQueue=doc.createElement('button');loadQueue.textContent='Load approval queue';managerForm.append(managerIdLabel,managerPinLabel,loadQueue);
+    managerPanel.append(managerForm);
+    const managerQueue=doc.createElement('div');managerQueue.className='pos-grid';managerPanel.append(managerQueue);
+    const renderManagerQueue=(items:Array<{
+      proposal_id:string;order_id:string;expected_revision:number;proposal:AmendmentProposalDraft;
+      expires_at:string;requester:{user_id:string;display_name:string};
+      order:{order_number:string;revision_number:number;order_type:string;dining_table_id:string|null;notes:string|null;total_minor:number;currency:string};
+    }>)=>{
+      managerQueue.replaceChildren();
+      if(!items.length){status(managerQueue,'No pending manager approvals.');return;}
+      for(const item of items){
+        const card=doc.createElement('article');card.className='pos-card';
+        card.append(Object.assign(doc.createElement('h3'),{textContent:item.order.order_number+' · revision '+item.expected_revision}));
+        status(card,'Requested by '+item.requester.display_name+' · '+item.requester.user_id+' · expires '+new Date(item.expires_at).toLocaleString());
+        status(card,'Reason: '+item.proposal.reason);
+        const before=currentSavedOrders.find(order=>order.id===item.order_id);
+        const beforePanel=doc.createElement('div');beforePanel.className='pos-card';
+        beforePanel.append(Object.assign(doc.createElement('strong'),{textContent:'Before'}));
+        if(before){
+          status(beforePanel,before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
+          for(const line of before.lines)status(beforePanel,line.quantity+' × '+line.item_name_snapshot+' · '+(line.notes??'No prep note'));
+        }else status(beforePanel,'Current order lines unavailable; refresh saved orders before approving.');
+        const afterPanel=doc.createElement('div');afterPanel.className='pos-card';
+        afterPanel.append(Object.assign(doc.createElement('strong'),{textContent:'After (proposed)'}));
+        status(afterPanel,item.proposal.order_type+' · table '+(item.proposal.dining_table_id??'—')+' · '+(item.proposal.notes??'No order notes'));
+        for(const line of item.proposal.lines){
+          const name=menu.find(entry=>entry.id===line.item_id)?.name??line.item_id;
+          const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
+          status(afterPanel,line.quantity+' × '+name+(modifiers.length?' · '+modifiers.join(', '):'')+(line.notes?' · '+line.notes:''));
+        }
+        card.append(beforePanel,afterPanel);
+        const actions=doc.createElement('div');actions.className='pos-card';
+        const pinLabel=doc.createElement('label');pinLabel.textContent='Fresh manager PIN';
+        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pinLabel.append(pin);
+        const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
+        const rejection=doc.createElement('textarea');rejectionLabel.append(rejection);
+        const approve=doc.createElement('button');approve.textContent='Approve correction';
+        const reject=doc.createElement('button');reject.textContent='Reject proposal';reject.className='pos-remove';
+        const decide=async(decision:'approve'|'reject')=>{
+          const freshPin=pin.value;pin.value='';
+          if(!/^\\d{6,12}$/.test(freshPin)){managerStatus.textContent='Enter a fresh 6–12 digit manager PIN.';return;}
+          if(decision==='reject'&&!rejection.value.trim()){managerStatus.textContent='A rejection reason is required.';return;}
+          approve.disabled=true;reject.disabled=true;
+          try{
+            const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(item.order_id)+'/amendment-proposals/'+encodeURIComponent(item.proposal_id)+'/'+decision,{
+              method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+              body:JSON.stringify({manager_user_id:managerId.value.trim(),pin:freshPin,...(decision==='reject'?{reason:rejection.value.trim()}:{})}),
+              cache:'no-store',
+            });
+            const result=await response.json() as {state?:string;error?:string};
+            if(!response.ok)throw new Error(result.error??'Manager decision failed ('+response.status+').');
+            managerStatus.textContent=decision==='approve'?'APPROVED — order and KDS correction have been updated.':'REJECTED — order remains unchanged.';
+            card.remove();await refreshSavedOrders();await renderProposalOutbox();
+          }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Manager decision failed.';}
+          finally{approve.disabled=false;reject.disabled=false;}
+        };
+        approve.addEventListener('click',()=>void decide('approve'));
+        reject.addEventListener('click',()=>void decide('reject'));
+        actions.append(pinLabel,approve,rejectionLabel,reject);card.append(actions);managerQueue.append(card);
+      }
+    };
+    managerForm.addEventListener('submit',async event=>{
+      event.preventDefault();loadQueue.disabled=true;
+      const pin=managerPin.value;managerPin.value='';
+      if(!/^\\d{6,12}$/.test(pin)){managerStatus.textContent='A valid 6–12 digit manager PIN is required.';loadQueue.disabled=false;return;}
+      try{
+        const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/amendment-proposals/manager-queue',{
+          method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+          body:JSON.stringify({manager_user_id:managerId.value.trim(),pin}),cache:'no-store',
+        });
+        const result=await response.json() as {proposals?:Parameters<typeof renderManagerQueue>[0];error?:string};
+        if(!response.ok)throw new Error(result.error??'Could not load manager queue ('+response.status+').');
+        const orderResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
+        if(orderResponse.ok){const orderData=await orderResponse.json() as {orders?:SavedOrder[]};currentSavedOrders=Array.isArray(orderData.orders)?orderData.orders:[];}
+        renderManagerQueue(Array.isArray(result.proposals)?result.proposals:[]);
+        managerStatus.textContent='Manager identity verified. Review each before/after change and enter a fresh PIN for every decision.';
+      }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Could not load manager queue.';}
+      finally{loadQueue.disabled=false;}
+    });
+    if(session.role==='waiter'||session.role==='cashier')savedPanel.append(managerPanel);
+    savedPanel.append(proposalPanel);
     const renderCorrectionEditor=(order:SavedOrder)=>{
       const editor=doc.createElement('section');editor.className='pos-card';
       editor.append(Object.assign(doc.createElement('h3'),{textContent:'Correct '+order.order_number+' · revision '+order.revision_number}));
       const canAuthorize=session!.role==='owner'||session!.role==='manager';
-      if(!canAuthorize)status(editor,'A manager or owner must sign in on this paired device before saved-order corrections can be authorized.');
+      const canPropose=session!.role==='waiter'||session!.role==='cashier';
+      if(canPropose)status(editor,'Submit this correction for manager approval. Your waiter session stays active; no order changes until a manager approves.');
+      else if(!canAuthorize)status(editor,'This staff role cannot submit or authorize saved-order corrections.');
       const initialLines=order.lines.map(line=>{
         const options=modifierGroups.flatMap(group=>group.options).filter(option=>line.modifiers.includes(option.id));
         return {line_id:line.id,item_id:line.item_id,item_name:line.item_name_snapshot,quantity:line.quantity,
@@ -390,7 +559,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         catch(e){savedStatus.textContent=e instanceof Error?e.message:'Could not add item.';}
       });
       addRow.append(itemSelect,add);editor.append(addRow,addModifierPanel);
-      const submit=doc.createElement('button');submit.textContent='Submit correction';submit.disabled=!canAuthorize;
+      const submit=doc.createElement('button');submit.textContent=canPropose?'Send to manager for approval':'Submit correction';submit.disabled=!canAuthorize&&!canPropose;
       submit.addEventListener('click',async()=>{
         submit.disabled=true;
         try{
@@ -399,8 +568,44 @@ export function mountPosApplication(root: HTMLElement): () => void {
             dining_table_id:type.value==='dine_in'?table.value.trim():null,notes:orderNotes.value||null});
           const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
           if(!reason.trim())throw new Error('A correction reason is required.');
+          if(canPropose){
+            const snapshot=correctionCart.snapshot();
+            const originalLineIds=new Set(order.lines.map(line=>line.id));
+            const proposal:AmendmentProposalDraft={
+              proposal_uuid:crypto.randomUUID(),order_id:order.id,expected_revision:order.revision_number,
+              reason:reason.trim(),order_type:snapshot.order_type,dining_table_id:snapshot.dining_table_id,
+              notes:snapshot.notes,
+              lines:snapshot.lines.map(line=>({
+                ...(originalLineIds.has(line.line_id)?{line_id:line.line_id}:{}),
+                item_id:line.item_id,quantity:line.quantity,modifiers:line.modifiers.map(option=>option.id),notes:line.notes,
+              })),
+            };
+            const local=await proposalOutbox!.enqueue(amendmentScope,proposal);
+            await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid);
+            savedStatus.textContent='PENDING SYNC — correction saved on this device; no order change has been made.';
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(order.id)+'/amendment-proposals',{
+                method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+                body:JSON.stringify(proposal),cache:'no-store',
+              });
+              const result=await response.json() as {proposal_id?:string;state?:string;expires_at?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
+              const nextState=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
+                result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
+              await proposalOutbox!.markServerState(amendmentScope,proposal.proposal_uuid,{
+                state:nextState,serverProposalId:result.proposal_id,expiresAt:result.expires_at,
+              });
+              savedStatus.textContent='AWAITING MANAGER — proposal submitted. Your waiter session remains active; the order is unchanged until approval.';
+              editor.remove();await refreshSavedOrders();await renderProposalOutbox();
+            }catch(error){
+              await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid,error instanceof Error?error.message:'Network submission failed.');
+              savedStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal submission failed')+'. The saved proposal can be retried without changing its identity.';
+              await renderProposalOutbox();
+            }
+            return;
+          }
           const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
-          if(!/^\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
+          if(!/^\\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
           const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
             verified_offline:false,authorized_at:new Date().toISOString()};}};
           const amendment=await authorizeOrderCorrection({orderId:order.id,expectedRevision:order.revision_number,
@@ -423,7 +628,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
       if(!response.ok)throw new Error('Saved orders request failed ('+response.status+').');
       const data=await response.json() as {orders?:SavedOrder[]};
-      const orders=Array.isArray(data.orders)?data.orders:[];
+      const orders=Array.isArray(data.orders)?data.orders:[];currentSavedOrders=orders;
       if(!orders.length)status(savedList,'No open, unpaid saved orders are available for correction.');
       for(const order of orders){
         const card=doc.createElement('article');card.className='pos-card';
@@ -438,6 +643,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     savedPanel.append(refreshSaved);panel.append(savedPanel);content.replaceChildren(panel);
     void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';});
     void renderOutbox();
+    void renderProposalOutbox();
 
   };
   renderPairing();
