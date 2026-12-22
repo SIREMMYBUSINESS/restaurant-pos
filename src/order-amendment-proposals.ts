@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { authenticate, type AuthEnv, type AuthPrincipal } from './auth';
-import { reauthorizeSavedOrderAmendment } from './order-amendment-auth';
+import { reauthorizeManagerApproval } from './order-amendment-auth';
 import { applySavedOrderAmendment, normalizeSavedOrderAmendment, type AmendmentBody } from './order-amendments';
 
 type ProposalLine = {
@@ -95,6 +95,48 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
   };
   app.use('/orders/*/amendment-proposals', guard);
   app.use('/orders/*/amendment-proposals/*', guard);
+  app.use('/amendment-proposals', guard);
+  app.use('/amendment-proposals/*', guard);
+
+
+  // A manager proves their identity with a fresh PIN on the requester's
+  // authenticated terminal. No manager session or replacement token is issued.
+  app.post('/amendment-proposals/manager-queue', async c => {
+    const p=c.get('principal'),db=c.env.DB;
+    let body:{manager_user_id?:string;pin?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string}>();}catch{return fail(c,400,'manager identity and PIN are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))
+      return fail(c,400,'manager identity and a valid 6–12 digit PIN are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
+      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
+    const now=new Date().toISOString();
+    await db.prepare(`UPDATE order_amendment_proposals SET state='expired',updated_at=?,terminal_reason='expired'
+      WHERE business_id=? AND outlet_id=? AND state='awaiting_manager' AND expires_at<=?`)
+      .bind(now,p.businessId,p.outletId,now).run();
+    const rows=await db.prepare(`SELECT p.id,p.proposal_uuid,p.order_id,p.expected_revision,p.canonical_payload_json,
+      p.created_at,p.expires_at,p.requester_user_id,u.display_name AS requester_name,
+      o.order_number,o.revision_number,o.order_type,o.dining_table_id,o.notes,o.total_minor,o.currency
+      FROM order_amendment_proposals p
+      JOIN staff_users u ON u.business_id=p.business_id AND u.id=p.requester_user_id
+      JOIN orders o ON o.business_id=p.business_id AND o.id=p.order_id AND o.outlet_id=p.outlet_id
+      WHERE p.business_id=? AND p.outlet_id=? AND p.state='awaiting_manager' AND p.expires_at>?
+      ORDER BY p.created_at ASC,p.id ASC LIMIT 50`)
+      .bind(p.businessId,p.outletId,now).all<{
+        id:string;proposal_uuid:string;order_id:string;expected_revision:number;canonical_payload_json:string;
+        created_at:string;expires_at:string;requester_user_id:string;requester_name:string;
+        order_number:string;revision_number:number;order_type:string;dining_table_id:string|null;
+        notes:string|null;total_minor:number;currency:string;
+      }>();
+    return c.json({proposals:(rows.results??[]).map(row=>({
+      proposal_id:row.id,proposal_uuid:row.proposal_uuid,order_id:row.order_id,
+      expected_revision:row.expected_revision,proposal:JSON.parse(row.canonical_payload_json),
+      created_at:row.created_at,expires_at:row.expires_at,
+      requester:{user_id:row.requester_user_id,display_name:row.requester_name},
+      order:{order_number:row.order_number,revision_number:row.revision_number,order_type:row.order_type,
+        dining_table_id:row.dining_table_id,notes:row.notes,total_minor:row.total_minor,currency:row.currency},
+    }))});
+  });
 
   app.post('/orders/:orderId/amendment-proposals', async c => {
     let body: ReturnType<typeof normalize>;
@@ -252,11 +294,12 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
   // as the order, pricing, ledger, audit, and KDS event projections.
   app.post('/orders/:orderId/amendment-proposals/:proposalId/approve', async c => {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
-    let body:{pin?:string};
-    try{body=await c.req.json<{pin?:string}>();}catch{return fail(c,400,'manager PIN is required');}
-    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))return fail(c,400,'a valid 6–12 digit manager or owner PIN is required');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+    let body:{manager_user_id?:string;pin?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string}>();}catch{return fail(c,400,'manager identity and PIN are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))
+      return fail(c,400,'manager identity and a valid 6–12 digit PIN are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const prior=await db.prepare(`SELECT id,proposal_uuid,requester_user_id,requester_device_id,expected_revision,
       canonical_payload_json,state,expires_at,decision_result_json
@@ -316,13 +359,13 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
 
   app.post('/orders/:orderId/amendment-proposals/:proposalId/reject', async c => {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
-    let body:{pin?:string;reason?:string};
-    try{body=await c.req.json<{pin?:string;reason?:string}>();}catch{return fail(c,400,'manager PIN and rejection reason are required');}
-    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
+    let body:{manager_user_id?:string;pin?:string;reason?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string;reason?:string}>();}catch{return fail(c,400,'manager identity, PIN and rejection reason are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
       typeof body.reason!=='string'||body.reason.trim().length<1||body.reason.trim().length>500)
-      return fail(c,400,'a valid 6–12 digit manager PIN and 1–500 character reason are required');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+      return fail(c,400,'manager identity, a valid 6–12 digit PIN and 1–500 character reason are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at,decision_result_json
       FROM order_amendment_proposals WHERE business_id=? AND outlet_id=? AND order_id=? AND id=?`)
