@@ -495,7 +495,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         const pinLabel=doc.createElement('label');pinLabel.textContent='Fresh manager PIN';
         const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pin.autocomplete='off';pin.required=true;pin.setAttribute('aria-label','Fresh manager PIN for this decision');pinLabel.append(pin);
         const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
-        const rejection=doc.createElement('textarea');rejection.rows=2;rejection.setAttribute('aria-label','Reason for rejecting this correction');rejectionLabel.append(rejection);
+        const rejection=doc.createElement('textarea');rejection.rows=2;rejection.maxLength=500;rejection.setAttribute('aria-label','Reason for rejecting this correction');rejectionLabel.append(rejection);
         const approve=doc.createElement('button');approve.textContent='Approve correction';approve.disabled=!beforeMatchesRevision;
         if(!beforeMatchesRevision)status(actions,'Approval is disabled until the current order is loaded at the proposal revision. Reload the queue after refreshing saved orders.');
         const reject=doc.createElement('button');reject.textContent='Reject proposal';reject.className='pos-remove';
@@ -571,7 +571,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const tableLabel=doc.createElement('label');tableLabel.textContent='Dining table';tableLabel.append(table);
       const orderNotes=doc.createElement('textarea');orderNotes.placeholder='Order notes';orderNotes.value=order.notes??'';orderNotes.setAttribute('aria-label','Order notes');
       const orderNotesLabel=doc.createElement('label');orderNotesLabel.textContent='Order notes';orderNotesLabel.append(orderNotes);
-      const reasonInput=doc.createElement('textarea');reasonInput.required=true;reasonInput.rows=2;reasonInput.placeholder='Explain why this correction is needed';reasonInput.setAttribute('aria-label','Reason for saved-order correction');
+      const reasonInput=doc.createElement('textarea');reasonInput.required=true;reasonInput.rows=2;reasonInput.maxLength=500;reasonInput.placeholder='Explain why this correction is needed';reasonInput.setAttribute('aria-label','Reason for saved-order correction');
       const reasonLabel=doc.createElement('label');reasonLabel.textContent='Correction reason (required)';reasonLabel.append(reasonInput);
       editor.append(typeLabel,tableLabel,orderNotesLabel,reasonLabel);
       let directPin:HTMLInputElement|undefined;
