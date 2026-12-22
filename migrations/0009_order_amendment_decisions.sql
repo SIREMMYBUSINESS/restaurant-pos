@@ -32,9 +32,6 @@ BEGIN
       AND u.status='active' AND u.role IN ('owner','manager')
       AND d.revoked_at IS NULL AND s.revoked_at IS NULL
       AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
-      AND approver.status='active' AND approver.role=NEW.actor_role AND approver.role IN ('owner','manager')
-      AND approver_device.revoked_at IS NULL AND approver_session.revoked_at IS NULL
-      AND approver_session.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
   ) THEN RAISE(ABORT, 'proposal decision actor must have an active owner/manager paired session at this outlet') END;
 END;
 
@@ -73,6 +70,9 @@ BEGIN
     JOIN auth_sessions approver_session
       ON approver_session.business_id=NEW.business_id AND approver_session.staff_user_id=approver.id
         AND approver_session.device_id=approver_device.id AND approver_session.outlet_id=p.outlet_id
+    JOIN staff_outlet_access approver_access
+      ON approver_access.business_id=approver.business_id AND approver_access.staff_user_id=approver.id
+        AND approver_access.outlet_id=p.outlet_id
     WHERE p.business_id=NEW.business_id AND p.order_id=NEW.order_id
       AND p.proposal_uuid=NEW.amendment_id AND p.outlet_id=NEW.outlet_id AND p.state='awaiting_manager'
       AND p.expected_revision=NEW.expected_revision
@@ -81,6 +81,9 @@ BEGIN
       AND requester.status='active' AND requester.role IN ('waiter','cashier')
       AND d.revoked_at IS NULL AND s.revoked_at IS NULL
       AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      AND approver.status='active' AND approver.role=NEW.actor_role AND approver.role IN ('owner','manager')
+      AND approver_device.revoked_at IS NULL AND approver_session.revoked_at IS NULL
+      AND approver_session.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
   ) THEN RAISE(ABORT, 'amendment proposal is no longer eligible for approval') END;
 END;
 
