@@ -107,7 +107,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
     try {
       const { proposal_id } = await createProposal(f);
       const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/reject`, 'POST',
-        { pin: '481592', reason: 'Kitchen cannot fulfil this change' });
+        { manager_user_id: 'manager', pin: '481592', reason: 'Kitchen cannot fulfil this change' });
       assert.equal(response.status, 200);
       assert.equal((await response.json() as {state:string}).state, 'rejected');
       const proposal = f.db.raw.prepare("SELECT state,decided_by_user_id,terminal_reason FROM order_amendment_proposals WHERE id=?").get(proposal_id) as {state:string;decided_by_user_id:string;terminal_reason:string};
