@@ -61,3 +61,9 @@ export class ProposalReconnectSync {
     return task;
   }
 }
+
+/** Only non-retryable client errors should block a proposal; throttling and timeout-like responses remain pending. */
+export function isTerminalProposalHttpStatus(status: number): boolean {
+  return Number.isInteger(status) && status >= 400 && status < 500 &&
+    status !== 408 && status !== 425 && status !== 429;
+}
