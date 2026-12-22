@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { authenticate, type AuthEnv, type AuthPrincipal } from './auth';
 import { reauthorizeSavedOrderAmendment } from './order-amendment-auth';
-import { applySavedOrderAmendment, normalizeSavedOrderAmendment } from './order-amendments';
+import { applySavedOrderAmendment, normalizeSavedOrderAmendment, type AmendmentBody } from './order-amendments';
 
 type ProposalLine = {
   line_id?: string;
@@ -307,7 +307,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     let payload:Record<string,unknown>;
     try{payload=JSON.parse(prior.canonical_payload_json) as Record<string,unknown>;}catch{return fail(c,409,'proposal payload is invalid');}
     let amendment;
-    try{amendment=normalizeSavedOrderAmendment({...payload,amendment_id:prior.proposal_uuid,pin:body.pin});}
+    try{amendment=normalizeSavedOrderAmendment({...payload,amendment_id:prior.proposal_uuid,pin:body.pin} as AmendmentBody);}
     catch(error){return fail(c,409,error instanceof Error?error.message:'proposal payload is invalid');}
     return applySavedOrderAmendment(c,p,amendment,auth,{
       proposalId:prior.id,proposalUuid:prior.proposal_uuid,requesterUserId:prior.requester_user_id,
