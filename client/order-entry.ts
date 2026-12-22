@@ -27,8 +27,10 @@ export class WaiterOrderCart {
   addItem(item: CatalogItem, groups: ModifierGroup[] = [], selectedOptionIds: string[] = []): CartLine {
     if (!item.id || !Number.isSafeInteger(item.price_minor) || item.price_minor < 0) throw new TypeError('catalog item is invalid');
     const selected = this.validateModifiers(item.id, groups, selectedOptionIds);
+    const selectionKey = (options: ModifierOption[]) => JSON.stringify(options.map((option) => [option.group_id, option.id]));
+    const selectedKey = selectionKey(selected);
     const existing = this.draft.lines.find((line) => line.item_id === item.id &&
-      line.modifiers.map((m) => m.id).join('|') === selected.map((m) => m.id).join('|') && line.notes === null);
+      selectionKey(line.modifiers) === selectedKey && line.notes === null);
     if (existing) { existing.quantity += 1; return structuredClone(existing); }
     const line: CartLine = { line_id: crypto.randomUUID(), item_id: item.id, item_name: item.name,
       quantity: 1, unit_price_minor: item.price_minor, modifiers: selected, notes: null };
