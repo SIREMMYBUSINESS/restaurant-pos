@@ -324,13 +324,13 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
     if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
-    const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at
+    const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at,decision_result_json
       FROM order_amendment_proposals WHERE business_id=? AND outlet_id=? AND order_id=? AND id=?`)
       .bind(p.businessId,p.outletId,orderId,proposalId)
-      .first<{id:string;requester_user_id:string;requester_device_id:string;state:string;expires_at:string}>();
+      .first<{id:string;requester_user_id:string;requester_device_id:string;state:string;expires_at:string;decision_result_json:string|null}>();
     if(!proposal)return fail(c,404,'proposal not found');
     if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
-    if(proposal.state==='rejected')return c.json({proposal_id:proposal.id,state:'rejected',replayed:true});
+    if(proposal.state==='rejected'&&proposal.decision_result_json)return c.json({...JSON.parse(proposal.decision_result_json),replayed:true});
     if(proposal.state!=='awaiting_manager')return fail(c,409,`proposal is already ${proposal.state}`);
     const now=new Date().toISOString();
     if(proposal.expires_at<=now){
