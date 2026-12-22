@@ -20,6 +20,8 @@ export type PairedDevice = {
 };
 export type PairingResult = {
   token: string;
+  cloudApiBaseUrl?: string;
+  businessSlug?: string;
   tokenType: 'Bearer';
   expiresAt: string;
   device: PairedDevice;
@@ -64,7 +66,17 @@ export class HubPairingService {
     private readonly now = Date.now,
     private readonly codeTtlMs = DEFAULT_CODE_TTL_MS,
     private readonly tokenTtlMs = DEFAULT_TOKEN_TTL_MS,
+    private readonly cloudConfig?: { apiBaseUrl: string; businessSlug: string },
   ) {
+    if (cloudConfig) {
+      const api = new URL(cloudConfig.apiBaseUrl);
+      const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(api.hostname);
+      if ((api.protocol !== 'https:' && !(api.protocol === 'http:' && loopback)) ||
+          api.username || api.password || api.search || api.hash ||
+          !/^[a-z0-9-]{2,80}$/.test(cloudConfig.businessSlug)) {
+        throw new TypeError('cloud POS configuration is invalid');
+      }
+    }
     this.db = new DatabaseSync(filename);
     this.db.exec(`
       PRAGMA foreign_keys = ON;
@@ -185,6 +197,7 @@ export class HubPairingService {
 
       return {
         token, tokenType: 'Bearer', expiresAt,
+        ...(this.cloudConfig ? { cloudApiBaseUrl: this.cloudConfig.apiBaseUrl.replace(/\/+$/, ''), businessSlug: this.cloudConfig.businessSlug } : {}),
         device: {
           deviceId, businessId: row.business_id, outletId: row.outlet_id,
           role: row.role, deviceLabel,
@@ -238,6 +251,7 @@ export class HubPairingService {
       };
       return {
         token: replacement, tokenType: 'Bearer', expiresAt,
+        ...(this.cloudConfig ? { cloudApiBaseUrl: this.cloudConfig.apiBaseUrl.replace(/\/+$/, ''), businessSlug: this.cloudConfig.businessSlug } : {}),
         device: {
           deviceId: device.device_id, businessId: device.business_id, outletId: device.outlet_id,
           role: device.role, deviceLabel: device.device_label,
