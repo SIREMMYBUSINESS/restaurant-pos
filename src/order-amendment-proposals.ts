@@ -254,7 +254,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
     let body:{pin?:string};
     try{body=await c.req.json<{pin?:string}>();}catch{return fail(c,400,'manager PIN is required');}
-    if(typeof body.pin!=='string'||!/^\\d{6,12}$/.test(body.pin))return fail(c,400,'a valid 6–12 digit manager or owner PIN is required');
+    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))return fail(c,400,'a valid 6–12 digit manager or owner PIN is required');
     const prior=await db.prepare(`SELECT id,proposal_uuid,requester_user_id,requester_device_id,expected_revision,
       canonical_payload_json,state,expires_at,decision_result_json
       FROM order_amendment_proposals
@@ -318,7 +318,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
     let body:{pin?:string;reason?:string};
     try{body=await c.req.json<{pin?:string;reason?:string}>();}catch{return fail(c,400,'manager PIN and rejection reason are required');}
-    if(typeof body.pin!=='string'||!/^\\d{6,12}$/.test(body.pin)||
+    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
       typeof body.reason!=='string'||body.reason.trim().length<1||body.reason.trim().length>500)
       return fail(c,400,'a valid 6–12 digit manager PIN and 1–500 character reason are required');
     const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at
