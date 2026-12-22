@@ -1,5 +1,5 @@
 import type { AuthPrincipal } from './auth';
-import { verifyStaffPin } from './auth';
+import { hashStaffPin, verifyStaffPin } from './auth';
 
 export type AmendmentReauthorizationResult =
   | { authorized: true; actorUserId: string; actorRole: 'owner' | 'manager'; authorizedAt: string }
@@ -116,7 +116,9 @@ export async function reauthorizeManagerApproval(
     .first<{ pin_hash: string | null; role: string; status: string }>();
   const eligible = !!staff && staff.status === 'active' &&
     (staff.role === 'owner' || staff.role === 'manager') && typeof staff.pin_hash === 'string';
-  const pinValid = eligible && /^\d{6,12}$/.test(pin) && await verifyStaffPin(pin, staff!.pin_hash!);
+  const encodedPin = eligible ? staff!.pin_hash! : await hashStaffPin('000000');
+  const verifiedPin = /^\d{6,12}$/.test(pin) && await verifyStaffPin(pin, encodedPin);
+  const pinValid = eligible && verifiedPin;
   if (!pinValid) {
     await db.prepare(`INSERT INTO auth_login_attempts(attempt_key,failed_count,window_started_at,updated_at)
       VALUES (?,1,?,?)
