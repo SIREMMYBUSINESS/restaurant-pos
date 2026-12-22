@@ -27,8 +27,13 @@ function lineDescription(snapshot: Snapshot | null): string {
   const notes = valueText(snapshot.notes, '');
   return `${quantity} × ${name}${modifiers !== 'none' ? ' · ' + modifiers : ''}${notes ? ' · Prep: ' + notes : ''}`;
 }
+function scalarText(value: unknown): string {
+  if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  return valueText(value);
+}
 function changed(before: unknown, after: unknown): string {
-  return `${valueText(before)} → ${valueText(after)}`;
+  return `${scalarText(before)} → ${scalarText(after)}`;
 }
 function lineChanges(before: Snapshot | null, after: Snapshot | null): string {
   if (!before || !after) return lineDescription(after ?? before);
