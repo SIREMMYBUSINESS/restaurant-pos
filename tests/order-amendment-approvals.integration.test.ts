@@ -95,6 +95,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       const eventKinds = f.db.raw.prepare("SELECT event_kind FROM kitchen_amendment_events WHERE order_id='order' ORDER BY event_index").all() as Array<{event_kind:string}>;
       assert.deepEqual(eventKinds.map(event => event.event_kind), ['quantity_changed','line_note_changed']);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='order.amendment.proposal.approved'").get()?.n), 1);
+      assert.equal(String(f.db.raw.prepare("SELECT actor_user_id FROM audit_events WHERE event_type='order.amendment.proposal.approved'").get()?.actor_user_id), 'manager');
       const replay = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '481592' });
       assert.equal(replay.status, 200);
       assert.equal((await replay.json() as {replayed:boolean}).replayed, true);
