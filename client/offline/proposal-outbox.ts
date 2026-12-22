@@ -15,7 +15,7 @@ export type AmendmentProposalDraft = {
   notes: string | null;
   lines: ProposalLine[];
 };
-export type ProposalLifecycle = 'draft' | 'pending_sync' | 'awaiting_manager' | 'accepted' | 'rejected' | 'expired' | 'stale' | 'cancelled';
+export type ProposalLifecycle = 'draft' | 'pending_sync' | 'blocked' | 'awaiting_manager' | 'accepted' | 'rejected' | 'expired' | 'stale' | 'cancelled';
 export type ProposalScope = {businessId:string;outletId:string;deviceId:string};
 export type ProposalRecord = {
   key:string;scopeKey:string;scope:ProposalScope;proposal:AmendmentProposalDraft;
@@ -58,7 +58,10 @@ export class IndexedDbProposalOutbox {
  async markPendingSync(scope:ProposalScope,id:string,error?:string,now=Date.now()):Promise<void>{
   await this.update(scope,id,row=>({...row,state:'pending_sync',updatedAt:now,lastError:error?.slice(0,500)}));
  }
- async markServerState(scope:ProposalScope,id:string,input:{state:Exclude<ProposalLifecycle,'draft'|'pending_sync'>;serverProposalId?:string;expiresAt?:string;decisionAt?:string},now=Date.now()):Promise<void>{
+ async markBlocked(scope:ProposalScope,id:string,error:string,now=Date.now()):Promise<void>{
+  await this.update(scope,id,row=>({...row,state:'blocked',updatedAt:now,lastError:error.slice(0,500)}));
+ }
+ async markServerState(scope:ProposalScope,id:string,input:{state:Exclude<ProposalLifecycle,'draft'|'pending_sync'|'blocked'>;serverProposalId?:string;expiresAt?:string;decisionAt?:string},now=Date.now()):Promise<void>{
   await this.update(scope,id,row=>({...row,state:input.state,updatedAt:now,serverProposalId:input.serverProposalId??row.serverProposalId,
     expiresAt:input.expiresAt??row.expiresAt,decisionAt:input.decisionAt??row.decisionAt,lastError:undefined}));
  }
