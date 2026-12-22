@@ -112,8 +112,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     form.addEventListener('submit',async event=>{
       event.preventDefault();submit.disabled=true;
       try{
-        apiBaseUrl=api.value.trim();
-        const loggedIn=await loginPosStaff({apiBaseUrl,businessSlug:slug.value,staffUserId:staff.value,outletId:outlet.value,pin:pin.value,deviceLabel:label.value});
+        const loggedIn=await loginPosStaff({apiBaseUrl,businessSlug,staffUserId:staff.value,outletId:outlet.value,pin:pin.value,deviceLabel:label.value});
         pin.value='';
         if(loggedIn.businessId!==paired!.businessId||loggedIn.outletId!==paired!.outletId||loggedIn.role!==paired!.role)
           throw new Error('Staff session and paired hub device must match business, outlet and role.');
