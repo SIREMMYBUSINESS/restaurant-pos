@@ -255,6 +255,9 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     let body:{pin?:string};
     try{body=await c.req.json<{pin?:string}>();}catch{return fail(c,400,'manager PIN is required');}
     if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))return fail(c,400,'a valid 6–12 digit manager or owner PIN is required');
+    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const prior=await db.prepare(`SELECT id,proposal_uuid,requester_user_id,requester_device_id,expected_revision,
       canonical_payload_json,state,expires_at,decision_result_json
       FROM order_amendment_proposals
@@ -274,9 +277,6 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       return fail(c,410,'proposal has expired');
     }
     if(p.staffUserId===prior.requester_user_id)return fail(c,403,'the requesting staff member cannot approve their own proposal');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
-      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
@@ -321,6 +321,9 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
       typeof body.reason!=='string'||body.reason.trim().length<1||body.reason.trim().length>500)
       return fail(c,400,'a valid 6–12 digit manager PIN and 1–500 character reason are required');
+    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at
       FROM order_amendment_proposals WHERE business_id=? AND outlet_id=? AND order_id=? AND id=?`)
       .bind(p.businessId,p.outletId,orderId,proposalId)
@@ -335,14 +338,13 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       return fail(c,410,'proposal has expired');
     }
     if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
-      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
-      WHERE u.business_id=? AND u.id=? AND u.status='active' AND u.role IN ('waiter','cashier') AND d.revoked_at IS NULL`)
-      .bind(p.outletId,proposal.requester_device_id,p.businessId,proposal.requester_user_id).first<{active:number}>();
+      JOIN auth_sessions s ON s.business_id=u.business_id AND s.staff_user_id=u.id AND s.device_id=d.id AND s.outlet_id=a.outlet_id
+      WHERE u.business_id=? AND u.id=? AND u.status='active' AND u.role IN ('waiter','cashier')
+        AND d.revoked_at IS NULL AND s.revoked_at IS NULL AND s.expires_at>?`)
+      .bind(p.outletId,proposal.requester_device_id,p.businessId,proposal.requester_user_id,now).first<{active:number}>();
     if(!requester)return fail(c,409,'requester or paired device is no longer active');
     const result={proposal_id:proposal.id,state:'rejected',rejected_at:now};
     const statements=[
