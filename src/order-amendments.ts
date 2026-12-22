@@ -4,7 +4,7 @@ import { reauthorizeSavedOrderAmendment } from './order-amendment-auth';
 import { calculateOrderTax } from './tax';
 
 type AmendmentLineInput = { line_id?: string; item_id?: string; quantity?: number; modifiers?: string[]; notes?: string | null };
-type AmendmentBody = {
+export type AmendmentBody = {
   amendment_id?: string; expected_revision?: number; pin?: string; reason?: string;
   order_type?: 'dine_in'|'takeaway'|'delivery'; dining_table_id?: string|null; notes?: string|null;
   lines?: AmendmentLineInput[];
@@ -24,7 +24,7 @@ async function digest(value:string) {
   return [...bytes].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
 function fail(c:Context<AuthEnv>,status:400|401|403|404|409|422|429,error:string){return c.json({error},status);}
-function normalize(body:AmendmentBody) {
+export function normalizeSavedOrderAmendment(body:AmendmentBody) {
   if(!body||typeof body!=='object'||!uuid.test(body.amendment_id??'')) throw new TypeError('amendment_id must be a UUID');
   if(!Number.isSafeInteger(body.expected_revision)||(body.expected_revision??0)<1) throw new TypeError('expected_revision must be a positive integer');
   if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)) throw new TypeError('a valid 6–12 digit manager or owner PIN is required');
@@ -52,65 +52,13 @@ function snapshot(line:{item_name:string;quantity:number;unit_price_minor:number
   preparation_station:string;modifiers:Array<{name:string;price_delta_minor:number}>}) { return JSON.stringify(line); }
 function canAmend(principal:AuthPrincipal){return ['owner','manager','cashier','waiter'].includes(principal.role);}
 
-export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
-  const guard=async(c:Context<AuthEnv>,next:()=>Promise<void>)=>{
-    const p=await authenticate(c); if(!p)return fail(c,401,'unauthorized');
-    if(!canAmend(p))return fail(c,403,'forbidden'); c.set('principal',p); return next();
-  };
-  app.use('/orders/*/amendments',guard);
-  app.use('/orders/*/amendments/*',guard);
 
-  // Saved-order read model used by the waiter correction screen. It excludes
-  // settled/receipted orders and returns only the active order-line projection.
-  app.get('/orders',async c=>{
-    const p=c.get('principal'),db=c.env.DB;
-    const rows=await db.prepare(`SELECT o.id,o.order_number,o.order_type,o.dining_table_id,o.notes,
-      o.status,o.revision_number,o.total_minor,o.currency,o.created_at
-      FROM orders o
-      WHERE o.business_id=? AND o.outlet_id=? AND o.status IN ('open','submitted')
-        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
-        AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
-      ORDER BY o.created_at DESC,o.id DESC LIMIT 50`).bind(p.businessId,p.outletId)
-      .all<{id:string;order_number:string;order_type:string;dining_table_id:string|null;notes:string|null;
-        status:string;revision_number:number;total_minor:number;currency:string;created_at:string}>();
-    const orders=rows.results??[];
-    if(!orders.length)return c.json({orders:[]});
-    const ids=orders.map(x=>x.id),marks=ids.map(()=>'?').join(',');
-    const lines=await db.prepare(`SELECT id,order_id,item_id,item_name_snapshot,quantity,unit_price_minor,
-      line_total_minor,notes FROM order_lines WHERE business_id=? AND order_id IN (${marks})
-      AND cancelled_at IS NULL ORDER BY order_id,id`).bind(p.businessId,...ids)
-      .all<{id:string;order_id:string;item_id:string;item_name_snapshot:string;quantity:number;
-        unit_price_minor:number;line_total_minor:number;notes:string|null}>();
-    const lineRows=lines.results??[],lineIds=lineRows.map(x=>x.id),byLine=new Map<string,string[]>();
-    if(lineIds.length){
-      const mods=await db.prepare(`SELECT olm.order_line_id,olm.option_id FROM order_line_modifiers olm
-        WHERE olm.business_id=? AND olm.order_line_id IN (
-          SELECT l.id FROM order_lines l
-          WHERE l.business_id=? AND l.order_id IN (
-            SELECT o.id FROM orders o WHERE o.business_id=? AND o.outlet_id=?
-              AND o.status IN ('open','submitted')
-              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
-              AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
-            ORDER BY o.created_at DESC,o.id DESC LIMIT 50
-          )
-        ) ORDER BY olm.order_line_id,olm.id`)
-        .bind(p.businessId,p.businessId,p.businessId,p.outletId).all<{order_line_id:string;option_id:string}>();
-      for(const m of mods.results??[]){const a=byLine.get(m.order_line_id)??[];a.push(m.option_id);byLine.set(m.order_line_id,a);}
-    }
-    return c.json({orders:orders.map(order=>({...order,lines:lineRows.filter(line=>line.order_id===order.id)
-      .map(line=>({...line,modifiers:byLine.get(line.id)??[]}))}))});
-  });
-
-  app.post('/orders/:orderId/amendments',async c=>{
-    let body:ReturnType<typeof normalize>;
-    try{body=normalize(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
-    const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId');
-    if(!orderId||orderId.length>128)return fail(c,400,'order id is invalid');
-    if(!p.deviceId)return fail(c,403,'registered device session required');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
-      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
-
+export async function applySavedOrderAmendment(
+  c:Context<AuthEnv>,p:AuthPrincipal,body:ReturnType<typeof normalizeSavedOrderAmendment>,
+  auth:Extract<Awaited<ReturnType<typeof reauthorizeSavedOrderAmendment>>,{authorized:true}>,
+  proposalApproval?:{proposalId:string;proposalUuid:string;requesterUserId:string},
+){
+  const db=c.env.DB,orderId=c.req.param('orderId');
     const semantic={order_id:orderId,amendment_id:body.amendment_id,expected_revision:body.expected_revision,reason:body.reason,
       order_type:body.order_type,dining_table_id:body.dining_table_id,notes:body.notes,lines:body.lines};
     const payloadHash=await digest(JSON.stringify(semantic));
@@ -306,6 +254,7 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
     for(const row of tax.breakdown)statements.push(db.prepare(`INSERT INTO order_taxes
       (business_id,order_id,tax_name_snapshot,rate_bps,taxable_net_minor,tax_minor) VALUES (?,?,?,?,?,?)`)
       .bind(p.businessId,orderId,row.taxName,row.rateBps,row.taxableNetMinor,row.taxMinor));
+    const revisionStatementIndex=statements.length;
     statements.push(db.prepare(`UPDATE orders SET order_type=?,dining_table_id=?,notes=?,currency=?,subtotal_minor=?,
       tax_minor=?,total_minor=?,tax_mode=?,service_charge_minor=?,market_country_code_snapshot=?,
       market_pack_version_snapshot=?,tax_registration_number_snapshot=?,revision_number=?,updated_at=?
@@ -315,6 +264,14 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
       .bind(orderType,tableId,orderNotes,outlet.currency,tax.subtotalMinor,tax.taxMinor,total,outlet.tax_mode,tax.serviceChargeMinor,
         outlet.country_code,outlet.market_pack_version,outlet.tax_registration_number,resulting,now,p.businessId,p.outletId,orderId,
         body.expected_revision,p.businessId,orderId,p.businessId,orderId));
+    if(proposalApproval){
+      statements.push(db.prepare(`INSERT INTO audit_events
+        (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
+        VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,
+          proposalApproval.requesterUserId,'order.amendment.proposal.approved','order_amendment_proposal',
+          proposalApproval.proposalId,JSON.stringify({order_id:orderId,approver_user_id:auth.actorUserId,
+            approver_role:auth.actorRole,proposal_uuid:proposalApproval.proposalUuid,revision:resulting})));
+    }
     statements.push(db.prepare(`INSERT INTO audit_events
       (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
       VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,auth.actorUserId,
@@ -322,12 +279,26 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
           actor_role:auth.actorRole,device_id:p.deviceId,reason:body.reason})));
     const result={order_id:orderId,amendment_id:body.amendment_id,revision:resulting,status:'accepted',
       subtotal_minor:tax.subtotalMinor,tax_minor:tax.taxMinor,total_minor:total,accepted_at:now};
+    let proposalStatementIndex=-1;
+    if(proposalApproval){
+      proposalStatementIndex=statements.length;
+      statements.push(db.prepare(`UPDATE order_amendment_proposals
+        SET state='accepted',updated_at=?,terminal_reason=NULL,decided_by_user_id=?,decided_by_device_id=?,decision_at=?,decision_result_json=?
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'
+          AND expires_at>? AND expected_revision=?`)
+        .bind(now,auth.actorUserId,p.deviceId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,
+          proposalApproval.proposalId,now,body.expected_revision));
+    }
     statements.push(db.prepare(`UPDATE sync_operations SET state='succeeded',result_json=?,completed_at=?
       WHERE business_id=? AND device_id=? AND operation_id=? AND state='processing'`)
       .bind(JSON.stringify(result),now,p.businessId,p.deviceId,body.amendment_id));
     try{
       const batch=await db.batch(statements);
-      const revisionUpdate=batch[batch.length-3];
+      const revisionUpdate=batch[revisionStatementIndex];
+      if(proposalApproval){
+        const proposalUpdate=batch[proposalStatementIndex];
+        if(Number(proposalUpdate?.meta?.changes??0)!==1)return fail(c,409,'proposal was already decided, expired or changed; refresh before retrying');
+      }
       if(Number(revisionUpdate?.meta?.changes??0)!==1)return fail(c,409,'order changed concurrently; refresh and retry');
       return c.json({...result,replayed:false},201);
     }catch{
@@ -338,5 +309,67 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
         return c.json({...JSON.parse(winner.result_json),replayed:true});
       return fail(c,409,'amendment conflicted; refresh the order and retry with a new amendment_id');
     }
+}
+
+export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
+  const guard=async(c:Context<AuthEnv>,next:()=>Promise<void>)=>{
+    const p=await authenticate(c); if(!p)return fail(c,401,'unauthorized');
+    if(!canAmend(p))return fail(c,403,'forbidden'); c.set('principal',p); return next();
+  };
+  app.use('/orders/*/amendments',guard);
+  app.use('/orders/*/amendments/*',guard);
+
+  // Saved-order read model used by the waiter correction screen. It excludes
+  // settled/receipted orders and returns only the active order-line projection.
+  app.get('/orders',async c=>{
+    const p=c.get('principal'),db=c.env.DB;
+    const rows=await db.prepare(`SELECT o.id,o.order_number,o.order_type,o.dining_table_id,o.notes,
+      o.status,o.revision_number,o.total_minor,o.currency,o.created_at
+      FROM orders o
+      WHERE o.business_id=? AND o.outlet_id=? AND o.status IN ('open','submitted')
+        AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
+        AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
+      ORDER BY o.created_at DESC,o.id DESC LIMIT 50`).bind(p.businessId,p.outletId)
+      .all<{id:string;order_number:string;order_type:string;dining_table_id:string|null;notes:string|null;
+        status:string;revision_number:number;total_minor:number;currency:string;created_at:string}>();
+    const orders=rows.results??[];
+    if(!orders.length)return c.json({orders:[]});
+    const ids=orders.map(x=>x.id),marks=ids.map(()=>'?').join(',');
+    const lines=await db.prepare(`SELECT id,order_id,item_id,item_name_snapshot,quantity,unit_price_minor,
+      line_total_minor,notes FROM order_lines WHERE business_id=? AND order_id IN (${marks})
+      AND cancelled_at IS NULL ORDER BY order_id,id`).bind(p.businessId,...ids)
+      .all<{id:string;order_id:string;item_id:string;item_name_snapshot:string;quantity:number;
+        unit_price_minor:number;line_total_minor:number;notes:string|null}>();
+    const lineRows=lines.results??[],lineIds=lineRows.map(x=>x.id),byLine=new Map<string,string[]>();
+    if(lineIds.length){
+      const mods=await db.prepare(`SELECT olm.order_line_id,olm.option_id FROM order_line_modifiers olm
+        WHERE olm.business_id=? AND olm.order_line_id IN (
+          SELECT l.id FROM order_lines l
+          WHERE l.business_id=? AND l.order_id IN (
+            SELECT o.id FROM orders o WHERE o.business_id=? AND o.outlet_id=?
+              AND o.status IN ('open','submitted')
+              AND NOT EXISTS (SELECT 1 FROM payments p WHERE p.business_id=o.business_id AND p.order_id=o.id AND p.status='recorded')
+              AND NOT EXISTS (SELECT 1 FROM receipt_issuances r WHERE r.business_id=o.business_id AND r.outlet_id=o.outlet_id AND r.order_id=o.id)
+            ORDER BY o.created_at DESC,o.id DESC LIMIT 50
+          )
+        ) ORDER BY olm.order_line_id,olm.id`)
+        .bind(p.businessId,p.businessId,p.businessId,p.outletId).all<{order_line_id:string;option_id:string}>();
+      for(const m of mods.results??[]){const a=byLine.get(m.order_line_id)??[];a.push(m.option_id);byLine.set(m.order_line_id,a);}
+    }
+    return c.json({orders:orders.map(order=>({...order,lines:lineRows.filter(line=>line.order_id===order.id)
+      .map(line=>({...line,modifiers:byLine.get(line.id)??[]}))}))});
+  });
+
+  app.post('/orders/:orderId/amendments',async c=>{
+    let body:ReturnType<typeof normalizeSavedOrderAmendment>;
+    try{body=normalizeSavedOrderAmendment(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
+    const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId');
+    if(!orderId||orderId.length>128)return fail(c,400,'order id is invalid');
+    if(!p.deviceId)return fail(c,403,'registered device session required');
+    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
+
+    return applySavedOrderAmendment(c,p,body,auth);
   });
 }
