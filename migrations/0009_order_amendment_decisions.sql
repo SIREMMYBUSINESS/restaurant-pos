@@ -2,6 +2,7 @@
 -- PIN material is deliberately never stored.
 ALTER TABLE order_amendment_proposals ADD COLUMN decided_by_user_id TEXT;
 ALTER TABLE order_amendment_proposals ADD COLUMN decision_at TEXT;
+ALTER TABLE order_amendment_proposals ADD COLUMN decision_result_json TEXT CHECK (decision_result_json IS NULL OR json_valid(decision_result_json));
 
 CREATE INDEX idx_amendment_proposals_decision_actor
   ON order_amendment_proposals(business_id, decided_by_user_id, decision_at);
@@ -26,7 +27,7 @@ BEGIN
 END;
 
 CREATE TRIGGER trg_amendment_proposal_decision_immutable
-BEFORE UPDATE OF decided_by_user_id,decision_at ON order_amendment_proposals
+BEFORE UPDATE OF decided_by_user_id,decision_at,decision_result_json ON order_amendment_proposals
 WHEN OLD.decided_by_user_id IS NOT NULL OR OLD.decision_at IS NOT NULL
 BEGIN
   SELECT RAISE(ABORT, 'proposal decision identity is immutable');
