@@ -143,7 +143,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
-      const token=session?.token;stopKitchenRefresh();host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
+      const token=session?.token;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
       session=undefined;cart.clear();renderLogin();
     });
