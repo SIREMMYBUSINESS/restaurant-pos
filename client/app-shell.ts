@@ -331,7 +331,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const proposalRows=doc.createElement('div');proposalRows.className='pos-grid';proposalPanel.append(proposalRows);
     const sendProposal=async(row:ProposalRecord)=>{
       try{
-        const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
+        const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
           method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
           body:JSON.stringify(row.proposal),cache:'no-store',
         });
@@ -366,7 +366,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           refresh.addEventListener('click',async()=>{
             refresh.disabled=true;
             try{
-              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
                 headers:{authorization:'Bearer '+session!.token},cache:'no-store',
               });
               const result=await response.json() as {state?:string;error?:string};
@@ -384,7 +384,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           cancel.addEventListener('click',async()=>{
             cancel.disabled=true;
             try{
-              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!)+'/cancel',{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!)+'/cancel',{
                 method:'POST',headers:{authorization:'Bearer '+session!.token},cache:'no-store',
               });
               const result=await response.json() as {state?:string;error?:string};
@@ -451,7 +451,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           if(decision==='reject'&&!rejection.value.trim()){managerStatus.textContent='A rejection reason is required.';return;}
           approve.disabled=true;reject.disabled=true;
           try{
-            const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(item.order_id)+'/amendment-proposals/'+encodeURIComponent(item.proposal_id)+'/'+decision,{
+            const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(item.order_id)+'/amendment-proposals/'+encodeURIComponent(item.proposal_id)+'/'+decision,{
               method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
               body:JSON.stringify({manager_user_id:managerId.value.trim(),pin:freshPin,...(decision==='reject'?{reason:rejection.value.trim()}:{})}),
               cache:'no-store',
@@ -473,13 +473,13 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const pin=managerPin.value;managerPin.value='';
       if(!/^\\d{6,12}$/.test(pin)){managerStatus.textContent='A valid 6–12 digit manager PIN is required.';loadQueue.disabled=false;return;}
       try{
-        const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/amendment-proposals/manager-queue',{
+        const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/amendment-proposals/manager-queue',{
           method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
           body:JSON.stringify({manager_user_id:managerId.value.trim(),pin}),cache:'no-store',
         });
         const result=await response.json() as {proposals?:Parameters<typeof renderManagerQueue>[0];error?:string};
         if(!response.ok)throw new Error(result.error??'Could not load manager queue ('+response.status+').');
-        const orderResponse=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
+        const orderResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
         if(orderResponse.ok){const orderData=await orderResponse.json() as {orders?:SavedOrder[]};currentSavedOrders=Array.isArray(orderData.orders)?orderData.orders:[];}
         renderManagerQueue(Array.isArray(result.proposals)?result.proposals:[]);
         managerStatus.textContent='Manager identity verified. Review each before/after change and enter a fresh PIN for every decision.';
@@ -584,7 +584,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid);
             savedStatus.textContent='PENDING SYNC — correction saved on this device; no order change has been made.';
             try{
-              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(order.id)+'/amendment-proposals',{
+              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(order.id)+'/amendment-proposals',{
                 method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
                 body:JSON.stringify(proposal),cache:'no-store',
               });
