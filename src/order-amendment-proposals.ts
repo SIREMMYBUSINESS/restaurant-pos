@@ -114,6 +114,16 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     await db.prepare(`UPDATE order_amendment_proposals SET state='expired',updated_at=?,terminal_reason='expired'
       WHERE business_id=? AND outlet_id=? AND state='awaiting_manager' AND expires_at<=?`)
       .bind(now,p.businessId,p.outletId,now).run();
+    await db.prepare(`UPDATE order_amendment_proposals SET state='stale',updated_at=?,terminal_reason='order_changed'
+      WHERE business_id=? AND outlet_id=? AND state='awaiting_manager' AND EXISTS (
+        SELECT 1 FROM orders o WHERE o.business_id=order_amendment_proposals.business_id
+          AND o.outlet_id=order_amendment_proposals.outlet_id AND o.id=order_amendment_proposals.order_id
+          AND (o.status NOT IN ('open','submitted') OR o.revision_number<>order_amendment_proposals.expected_revision
+            OR EXISTS (SELECT 1 FROM payments pay WHERE pay.business_id=o.business_id AND pay.order_id=o.id AND pay.status='recorded')
+            OR EXISTS (SELECT 1 FROM receipt_issuances receipt WHERE receipt.business_id=o.business_id
+              AND receipt.outlet_id=o.outlet_id AND receipt.order_id=o.id))
+      )`)
+      .bind(now,p.businessId,p.outletId).run();
     const rows=await db.prepare(`SELECT p.id,p.proposal_uuid,p.order_id,p.expected_revision,p.canonical_payload_json,
       p.created_at,p.expires_at,p.requester_user_id,u.display_name AS requester_name,
       o.order_number,o.revision_number,o.order_type,o.dining_table_id,o.notes,o.total_minor,o.currency
@@ -346,7 +356,12 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,orderId).first();
     const receipt=await db.prepare(`SELECT id FROM receipt_issuances WHERE business_id=? AND outlet_id=? AND order_id=? LIMIT 1`)
       .bind(p.businessId,p.outletId,orderId).first();
-    if(payment||receipt)return fail(c,409,'orders with recorded payments or issued receipts cannot be amended');
+    if(payment||receipt){
+      await db.prepare(`UPDATE order_amendment_proposals SET state='stale',updated_at=?,terminal_reason='order_settled'
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'`)
+        .bind(now,p.businessId,p.outletId,orderId,proposalId).run();
+      return fail(c,409,'orders with recorded payments or issued receipts cannot be amended; proposal marked stale');
+    }
     let payload:Record<string,unknown>;
     try{payload=JSON.parse(prior.canonical_payload_json) as Record<string,unknown>;}catch{return fail(c,409,'proposal payload is invalid');}
     let amendment;
