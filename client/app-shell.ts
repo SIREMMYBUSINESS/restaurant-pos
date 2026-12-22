@@ -9,8 +9,9 @@ import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, t
 import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
 import { sendClaimedAmendment } from './offline/amendment-sync';
 import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
-import { ProposalReconnectSync, flushPendingProposals } from './offline/proposal-sync';
+import { ProposalReconnectSync, flushPendingProposals, isTerminalProposalHttpStatus } from './offline/proposal-sync';
 import { isValidStaffPin, hasMatchingApprovalRevision } from './manager-approval-guards';
+import { presentKdsCorrection } from './kds-correction-presentation';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -47,10 +48,15 @@ export function mountPosApplication(root: HTMLElement): () => void {
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
+  let kitchenRefreshTimer:number|undefined,kitchenResumeHandler:(()=>void)|undefined;
+  const stopKitchenRefresh=()=>{
+    if(kitchenRefreshTimer!==undefined){doc.defaultView?.clearInterval(kitchenRefreshTimer);kitchenRefreshTimer=undefined;}
+    if(kitchenResumeHandler){doc.defaultView?.removeEventListener('online',kitchenResumeHandler);doc.defaultView?.removeEventListener('pageshow',kitchenResumeHandler);doc.removeEventListener('visibilitychange',kitchenResumeHandler);kitchenResumeHandler=undefined;}
+  };
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
-  const cleanup=()=>{disposed=true;proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -137,20 +143,26 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
-      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
+      const token=session?.token;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
       session=undefined;cart.clear();renderLogin();
     });
     top.append(who,logout);panel.append(top);
-    const state=status(panel,orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
+    const state=status(panel,session.role==='kitchen'
+      ?'Local kitchen tickets and server-accepted cloud orders are shown below.'
+      :orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
     if(session.role==='kitchen'){
       const list=doc.createElement('div');list.className='pos-grid pos-kds-grid';
+      let refreshing=false;
       const refresh=async()=>{
-        list.replaceChildren();
-        const token=await pairing!.credential(paired!.deviceId);
-        if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
-        const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+        if(refreshing||disposed)return;
+        refreshing=true;
         try{
+          list.replaceChildren();
+          const token=await pairing!.credential(paired!.deviceId);
+          if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
+          const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+          try{
           let localAvailable=true;
           const tickets=await transport.list().catch(error=>{localAvailable=false;status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
           for(const ticket of tickets){
@@ -188,12 +200,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
             const cloudTickets=Array.isArray(cloudData.tickets)?cloudData.tickets:[];
             const heading=doc.createElement('h3');heading.textContent='Accepted cloud orders';list.append(heading);
             const correctionText=(event:Record<string,unknown>)=>{
-              const label=typeof event.label==='string'?event.label:'UPDATED';
-              const actor=event.actor as {display_name?:string;role?:string}|null;
-              const before=event.before===null?'':JSON.stringify(event.before);
-              const after=event.after===null?'':JSON.stringify(event.after);
-              return label+' · '+(actor?.display_name??'Staff')+' · '+String(event.created_at??'')+
-                (before?'\nBefore: '+before:'')+(after?'\nAfter: '+after:'');
+              const presentation=presentKdsCorrection(event);
+              return presentation.label+' · '+presentation.change+'\n'+presentation.attribution+
+                (presentation.timestamp?' · '+presentation.timestamp:'');
             };
             for(const ticket of cloudTickets){
               const card=doc.createElement('article');card.className='pos-card pos-kds-ticket';
@@ -211,7 +220,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
               }
               const corrections=[...(ticket.order.corrections??[]),...(ticket.corrections??[])];
               if(corrections.length){
-                const section=doc.createElement('section');
+                const section=doc.createElement('section');section.setAttribute('aria-label','Kitchen corrections');section.setAttribute('aria-live','polite');
                 const heading=doc.createElement('strong');heading.textContent='Corrections';section.append(heading);
                 for(const event of corrections){
                   const entry=doc.createElement('p');entry.className='pos-status pos-correction';
@@ -223,10 +232,19 @@ export function mountPosApplication(root: HTMLElement): () => void {
             }
             if(!cloudTickets.length)status(list,'No accepted cloud kitchen tickets.');
           }catch(error){status(list,error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets.');}
-        }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
+          }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
+        }finally{refreshing=false;}
       };
       const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
-      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button,list);content.replaceChildren(panel);void refresh();return;
+      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button);
+      status(panel,'Tickets refresh every 15 seconds while this screen is visible and when the app reconnects or resumes.');
+      panel.append(list);content.replaceChildren(panel);
+      kitchenResumeHandler=()=>{if(doc.visibilityState==='visible')void refresh();};
+      doc.defaultView?.addEventListener('online',kitchenResumeHandler);
+      doc.defaultView?.addEventListener('pageshow',kitchenResumeHandler);
+      doc.addEventListener('visibilitychange',kitchenResumeHandler);
+      kitchenRefreshTimer=doc.defaultView?.setInterval(()=>{if(doc.visibilityState==='visible')void refresh();},15000);
+      void refresh();return;
     }
     if(!['waiter','owner','manager','cashier'].includes(session.role)){
       status(panel,'This staff role cannot create orders.');content.replaceChildren(panel);return;
@@ -314,16 +332,24 @@ export function mountPosApplication(root: HTMLElement): () => void {
         queue.append(entry);
       }
       if(!rows.length)status(queue,'No saved-order corrections queued.');
-      const retry=doc.createElement('button');retry.textContent='Retry oldest pending correction';retry.disabled=!pending.some(row=>row.state==='pending')||session!.role!=='owner'&&session!.role!=='manager';
+      const canRetry= pending.some(row=>row.state==='pending')&&(session!.role==='owner'||session!.role==='manager');
+      const retryPinLabel=doc.createElement('label');retryPinLabel.textContent='Fresh owner/manager PIN to retry';
+      const retryPin=doc.createElement('input');retryPin.type='password';retryPin.inputMode='numeric';retryPin.minLength=6;retryPin.maxLength=12;retryPin.autocomplete='off';retryPin.setAttribute('aria-label','Fresh owner or manager PIN to retry correction');retryPinLabel.append(retryPin);
+      const retry=doc.createElement('button');retry.textContent='Retry oldest pending correction';retry.disabled=!canRetry;
       retry.addEventListener('click',async()=>{
-        const pin=doc.defaultView?.prompt('Re-enter the existing owner/manager PIN to retry this correction (6–12 digits).')??'';
-        if(!/^\d{6,12}$/.test(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
-        const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
-        if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
-        const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
-          record:claimed,leaseToken,outbox:amendmentOutbox!});
-        savedStatus.textContent=result.message;await renderOutbox();
+        const pin=retryPin.value;retryPin.value='';
+        if(!isValidStaffPin(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
+        retry.disabled=true;
+        try{
+          const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
+          if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
+          const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
+            record:claimed,leaseToken,outbox:amendmentOutbox!});
+          savedStatus.textContent=result.message;await renderOutbox();
+        }catch(error){savedStatus.textContent=error instanceof Error?error.message:'Correction retry failed.';}
+        finally{retry.disabled=false;}
       });
+      if(canRetry)queue.append(retryPinLabel);
       queue.append(retry);outboxPanel.replaceChildren(queue);
     };
     const proposalScope:ProposalScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
@@ -353,7 +379,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           'Proposal status: '+state.toUpperCase()+'.';
       }catch(error){
         const message=error instanceof Error?error.message:'network error';
-        const terminalClientError=!!response&&response.status>=400&&response.status<500&&![408,425,429].includes(response.status);
+        const terminalClientError=!!response&&isTerminalProposalHttpStatus(response.status);
         if(terminalClientError){
           await proposalOutbox!.markBlocked(proposalScope,proposalId,message);
           proposalStatus.textContent='BLOCKED — the server rejected this proposal. Refresh the order and prepare a new proposal; it will not be retried automatically.';
@@ -451,6 +477,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         beforePanel.append(Object.assign(doc.createElement('strong'),{textContent:'Before'}));
         if(before){
           status(beforePanel,'Current revision '+before.revision_number+' · '+(beforeMatchesRevision?'matches proposal revision':'does not match proposal revision')+' · '+before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
+          status(beforePanel,'Current total: '+(before.total_minor/100).toFixed(2)+' '+before.currency);
           for(const line of before.lines){
             const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
             status(beforePanel,line.quantity+' × '+line.item_name_snapshot+(modifiers.length?' · '+modifiers.join(', '):'')+' · '+(line.notes??'No prep note'));
@@ -458,7 +485,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
         }else status(beforePanel,'Current order lines unavailable; refresh saved orders before approving.');
         const afterPanel=doc.createElement('div');afterPanel.className='pos-card';
         afterPanel.append(Object.assign(doc.createElement('strong'),{textContent:'After (proposed)'}));
-        status(afterPanel,item.proposal.order_type+' · table '+(item.proposal.dining_table_id??'—')+' · '+(item.proposal.notes??'No order notes'));
+        status(afterPanel,item.proposal.order_type.replace('_',' ')+' · table '+(item.proposal.dining_table_id??'—')+' · '+(item.proposal.notes??'No order notes'));
+        status(afterPanel,'Final total and tax will be recalculated by the server if approved. Approval does not record a payment.');
         for(const line of item.proposal.lines){
           const name=menu.find(entry=>entry.id===line.item_id)?.name??line.item_id;
           const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
@@ -467,15 +495,15 @@ export function mountPosApplication(root: HTMLElement): () => void {
         card.append(beforePanel,afterPanel);
         const actions=doc.createElement('div');actions.className='pos-card';
         const pinLabel=doc.createElement('label');pinLabel.textContent='Fresh manager PIN';
-        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pin.autocomplete='off';pin.setAttribute('aria-label','Fresh manager PIN for this decision');pinLabel.append(pin);
+        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pin.autocomplete='off';pin.required=true;pin.setAttribute('aria-label','Fresh manager PIN for this decision');pinLabel.append(pin);
         const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
-        const rejection=doc.createElement('textarea');rejectionLabel.append(rejection);
+        const rejection=doc.createElement('textarea');rejection.rows=2;rejection.maxLength=500;rejection.setAttribute('aria-label','Reason for rejecting this correction');rejectionLabel.append(rejection);
         const approve=doc.createElement('button');approve.textContent='Approve correction';approve.disabled=!beforeMatchesRevision;
         if(!beforeMatchesRevision)status(actions,'Approval is disabled until the current order is loaded at the proposal revision. Reload the queue after refreshing saved orders.');
         const reject=doc.createElement('button');reject.textContent='Reject proposal';reject.className='pos-remove';
         const decide=async(decision:'approve'|'reject')=>{
           const freshPin=pin.value;pin.value='';
-          if(!/^\\d{6,12}$/.test(freshPin)){managerStatus.textContent='Enter a fresh 6–12 digit manager PIN.';return;}
+          if(!isValidStaffPin(freshPin)){managerStatus.textContent='Enter a fresh 6–12 digit manager PIN.';return;}
           if(decision==='reject'&&!rejection.value.trim()){managerStatus.textContent='A rejection reason is required.';return;}
           approve.disabled=true;reject.disabled=true;
           try{
@@ -486,6 +514,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
             });
             const result=await response.json() as {state?:string;error?:string};
             if(!response.ok)throw new Error(result.error??'Manager decision failed ('+response.status+').');
+            if(result.state==='accepted'||result.state==='rejected'){
+              try{
+                const localProposal=(await proposalOutbox!.list(proposalScope)).find(row=>row.proposal.proposal_uuid===item.proposal.proposal_uuid);
+                if(localProposal)await proposalOutbox!.markServerState(proposalScope,item.proposal.proposal_uuid,{state:result.state});
+              }catch{/* The server decision is authoritative; a later status refresh can reconcile local storage. */}
+            }
             managerStatus.textContent=decision==='approve'?'APPROVED — order and KDS correction have been updated.':'REJECTED — order remains unchanged.';
             card.remove();await refreshSavedOrders();await renderProposalOutbox();
           }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Manager decision failed.';}
@@ -534,10 +568,21 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const type=doc.createElement('select');
       for(const value of ['takeaway','dine_in','delivery'] as const){const option=doc.createElement('option');option.value=value;option.textContent=value.replace('_',' ');type.append(option);}
       type.value=order.order_type;
-      const table=doc.createElement('input');table.placeholder='Dining table ID';table.value=order.dining_table_id??'';
-      const orderNotes=doc.createElement('textarea');orderNotes.placeholder='Order notes';orderNotes.value=order.notes??'';
-      editor.append(type,table,orderNotes);
-      const linesPanel=doc.createElement('div');linesPanel.className='pos-grid';editor.append(linesPanel);
+      const typeLabel=doc.createElement('label');typeLabel.textContent='Order type';typeLabel.append(type);
+      const table=doc.createElement('input');table.placeholder='Dining table ID';table.value=order.dining_table_id??'';table.setAttribute('aria-label','Dining table ID');
+      const tableLabel=doc.createElement('label');tableLabel.textContent='Dining table';tableLabel.append(table);
+      const orderNotes=doc.createElement('textarea');orderNotes.placeholder='Order notes';orderNotes.value=order.notes??'';orderNotes.setAttribute('aria-label','Order notes');
+      const orderNotesLabel=doc.createElement('label');orderNotesLabel.textContent='Order notes';orderNotesLabel.append(orderNotes);
+      const reasonInput=doc.createElement('textarea');reasonInput.required=true;reasonInput.rows=2;reasonInput.maxLength=500;reasonInput.placeholder='Explain why this correction is needed';reasonInput.setAttribute('aria-label','Reason for saved-order correction');
+      const reasonLabel=doc.createElement('label');reasonLabel.textContent='Correction reason (required)';reasonLabel.append(reasonInput);
+      editor.append(typeLabel,tableLabel,orderNotesLabel,reasonLabel);
+      let directPin:HTMLInputElement|undefined;
+      if(canAuthorize){
+        const directPinLabel=doc.createElement('label');directPinLabel.textContent='Fresh owner/manager PIN (6–12 digits)';
+        directPin=doc.createElement('input');directPin.type='password';directPin.inputMode='numeric';directPin.minLength=6;directPin.maxLength=12;directPin.autocomplete='off';directPin.setAttribute('aria-label','Fresh owner or manager PIN');
+        directPinLabel.append(directPin);editor.append(directPinLabel);
+      }
+            const linesPanel=doc.createElement('div');linesPanel.className='pos-grid';editor.append(linesPanel);
       const renderLines=()=>{
         linesPanel.replaceChildren();
         for(const line of correctionCart.snapshot().lines){
@@ -595,8 +640,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
           if(correctionCart.snapshot().lines.length===0)throw new Error('A saved order must retain at least one active item.');
           correctionCart.setOrderDetails({order_type:type.value as SavedOrder['order_type'],
             dining_table_id:type.value==='dine_in'?table.value.trim():null,notes:orderNotes.value||null});
-          const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
-          if(!reason.trim())throw new Error('A correction reason is required.');
+          const reason=reasonInput.value.trim();
+          if(!reason)throw new Error('A correction reason is required.');
           if(canPropose){
             const snapshot=correctionCart.snapshot();
             const originalLineIds=new Set(order.lines.map(line=>line.id));
@@ -612,28 +657,20 @@ export function mountPosApplication(root: HTMLElement): () => void {
             const local=await proposalOutbox!.enqueue(amendmentScope,proposal);
             await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid);
             savedStatus.textContent='PENDING SYNC — correction saved on this device; no order change has been made.';
-            try{
-              const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(order.id)+'/amendment-proposals',{
-                method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
-                body:JSON.stringify(proposal),cache:'no-store',
-              });
-              const result=await response.json() as {proposal_id?:string;state?:string;expires_at?:string;error?:string};
-              if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
-              const nextState=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
-                result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
-              await proposalOutbox!.markServerState(amendmentScope,proposal.proposal_uuid,{
-                state:nextState,serverProposalId:result.proposal_id,expiresAt:result.expires_at,
-              });
+            await sendProposal({...local,state:'pending_sync'});
+            const latest=(await proposalOutbox!.list(proposalScope)).find(row=>row.proposal.proposal_uuid===proposal.proposal_uuid);
+            if(latest?.state==='awaiting_manager'){
               savedStatus.textContent='AWAITING MANAGER — proposal submitted. Your waiter session remains active; the order is unchanged until approval.';
-              editor.remove();await refreshSavedOrders();await renderProposalOutbox();
-            }catch(error){
-              await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid,error instanceof Error?error.message:'Network submission failed.');
-              savedStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal submission failed')+'. The saved proposal can be retried without changing its identity.';
-              await renderProposalOutbox();
+              editor.remove();await refreshSavedOrders();
+            }else if(latest?.state==='blocked'){
+              savedStatus.textContent='BLOCKED — the server rejected this proposal. Refresh the saved order and prepare a new proposal.';
+            }else{
+              savedStatus.textContent='PENDING SYNC — the proposal is saved locally and will retry with the same ID and payload when connectivity returns.';
             }
             return;
           }
-          const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
+          const pin=directPin?.value??'';
+          if(directPin)directPin.value='';
           if(!isValidStaffPin(pin))throw new Error('A valid owner/manager PIN is required.');
           const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
             verified_offline:false,authorized_at:new Date().toISOString()};}};

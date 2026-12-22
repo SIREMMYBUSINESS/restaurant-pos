@@ -43,3 +43,10 @@ test('stop removes reconnect listeners and start is idempotent',async()=>{
  sync.start();sync.start();await sync.flushNow();assert.equal(calls,1);
  sync.stop();events.dispatchEvent(new Event('pageshow'));await Promise.resolve();assert.equal(calls,1);
 });
+
+test('proposal HTTP failures block permanent client errors but retry throttling and server failures', async () => {
+ const { isTerminalProposalHttpStatus } = await import('../client/offline/proposal-sync');
+ for (const status of [400,401,403,404,409,422]) assert.equal(isTerminalProposalHttpStatus(status),true);
+ for (const status of [408,425,429,500,502,503]) assert.equal(isTerminalProposalHttpStatus(status),false);
+ assert.equal(isTerminalProposalHttpStatus(200),false);
+});
