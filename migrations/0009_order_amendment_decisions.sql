@@ -1,6 +1,7 @@
 -- Persist the manager identity and timestamp for a terminal proposal decision.
 -- PIN material is deliberately never stored.
 ALTER TABLE order_amendment_proposals ADD COLUMN decided_by_user_id TEXT;
+ALTER TABLE order_amendment_proposals ADD COLUMN decided_by_device_id TEXT;
 ALTER TABLE order_amendment_proposals ADD COLUMN decision_at TEXT;
 ALTER TABLE order_amendment_proposals ADD COLUMN decision_result_json TEXT CHECK (decision_result_json IS NULL OR json_valid(decision_result_json));
 
@@ -13,7 +14,7 @@ WHEN NEW.state IN ('accepted','rejected')
 BEGIN
   SELECT CASE WHEN OLD.state <> 'awaiting_manager'
     THEN RAISE(ABORT, 'only a pending proposal can be decided') END;
-  SELECT CASE WHEN NEW.decided_by_user_id IS NULL OR NEW.decision_at IS NULL
+  SELECT CASE WHEN NEW.decided_by_user_id IS NULL OR NEW.decided_by_device_id IS NULL OR NEW.decision_at IS NULL
     THEN RAISE(ABORT, 'proposal decision requires an approver and timestamp') END;
   SELECT CASE WHEN NEW.decided_by_user_id = OLD.requester_user_id
     THEN RAISE(ABORT, 'requester cannot approve or reject their own proposal') END;
@@ -21,13 +22,24 @@ BEGIN
     SELECT 1 FROM staff_users u
     JOIN staff_outlet_access a
       ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=OLD.outlet_id
+    JOIN pos_devices d
+      ON d.business_id=u.business_id AND d.staff_user_id=u.id
+        AND d.outlet_id=OLD.outlet_id AND d.id=NEW.decided_by_device_id
+    JOIN auth_sessions s
+      ON s.business_id=u.business_id AND s.staff_user_id=u.id
+        AND s.outlet_id=OLD.outlet_id AND s.device_id=d.id
     WHERE u.business_id=OLD.business_id AND u.id=NEW.decided_by_user_id
       AND u.status='active' AND u.role IN ('owner','manager')
-  ) THEN RAISE(ABORT, 'proposal decision actor must be an active owner or manager at this outlet') END;
+      AND d.revoked_at IS NULL AND s.revoked_at IS NULL
+      AND s.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+      AND approver.status='active' AND approver.role=NEW.actor_role AND approver.role IN ('owner','manager')
+      AND approver_device.revoked_at IS NULL AND approver_session.revoked_at IS NULL
+      AND approver_session.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
+  ) THEN RAISE(ABORT, 'proposal decision actor must have an active owner/manager paired session at this outlet') END;
 END;
 
 CREATE TRIGGER trg_amendment_proposal_decision_immutable
-BEFORE UPDATE OF decided_by_user_id,decision_at,decision_result_json ON order_amendment_proposals
+BEFORE UPDATE OF decided_by_user_id,decided_by_device_id,decision_at,decision_result_json ON order_amendment_proposals
 WHEN OLD.decided_by_user_id IS NOT NULL OR OLD.decision_at IS NOT NULL
 BEGIN
   SELECT RAISE(ABORT, 'proposal decision identity is immutable');
@@ -53,8 +65,16 @@ BEGIN
     JOIN auth_sessions s
       ON s.business_id=p.business_id AND s.staff_user_id=p.requester_user_id
         AND s.device_id=p.requester_device_id AND s.outlet_id=p.outlet_id
+    JOIN staff_users approver
+      ON approver.business_id=NEW.business_id AND approver.id=NEW.actor_user_id
+    JOIN pos_devices approver_device
+      ON approver_device.business_id=NEW.business_id AND approver_device.id=NEW.actor_device_id
+        AND approver_device.staff_user_id=approver.id AND approver_device.outlet_id=p.outlet_id
+    JOIN auth_sessions approver_session
+      ON approver_session.business_id=NEW.business_id AND approver_session.staff_user_id=approver.id
+        AND approver_session.device_id=approver_device.id AND approver_session.outlet_id=p.outlet_id
     WHERE p.business_id=NEW.business_id AND p.order_id=NEW.order_id
-      AND p.proposal_uuid=NEW.amendment_id AND p.state='awaiting_manager'
+      AND p.proposal_uuid=NEW.amendment_id AND p.outlet_id=NEW.outlet_id AND p.state='awaiting_manager'
       AND p.expected_revision=NEW.expected_revision
       AND p.expires_at>strftime('%Y-%m-%dT%H:%M:%fZ','now')
       AND p.requester_user_id<>NEW.actor_user_id
