@@ -232,7 +232,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
               nextList.append(card);
             }
             if(!cloudTickets.length)status(nextList,'No accepted cloud kitchen tickets.');
-          }catch(error){status(nextList,error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets.');}
+          }catch(error){shouldCommit=false;state.textContent=error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets; showing the last successful ticket snapshot.';}
           }catch(error){status(nextList,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
         }catch(error){shouldCommit=false;state.textContent=error instanceof Error?error.message:'Kitchen refresh failed; showing the last successful ticket snapshot.';}finally{if(shouldCommit&&!disposed)list.replaceChildren(...Array.from(nextList.childNodes));refreshing=false;}
       };
