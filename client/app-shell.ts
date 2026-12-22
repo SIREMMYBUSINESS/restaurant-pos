@@ -8,6 +8,7 @@ import type { KitchenStatus, LocalKitchenOrder } from '../src/local-kitchen-hub'
 import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, type ModifierGroup } from './order-entry';
 import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
 import { sendClaimedAmendment } from './offline/amendment-sync';
+import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -42,11 +43,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
-  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined;
+  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined;
+  let currentSavedOrders:SavedOrder[]=[];
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
-  const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -119,6 +121,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     });
     await host.start();
     amendmentOutbox=new IndexedDbAmendmentOutbox();await amendmentOutbox.open();
+    proposalOutbox=new IndexedDbProposalOutbox();await proposalOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
     const data=await response.json() as {items?:MenuItem[];modifier_groups?:ModifierGroup[]};
@@ -132,7 +135,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
-      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;
+      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
       session=undefined;cart.clear();renderLogin();
     });
