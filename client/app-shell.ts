@@ -384,7 +384,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           cancel.addEventListener('click',async()=>{
             cancel.disabled=true;
             try{
-              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
+              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!)+'/cancel',{
                 method:'POST',headers:{authorization:'Bearer '+session!.token},cache:'no-store',
               });
               const result=await response.json() as {state?:string;error?:string};
@@ -394,8 +394,6 @@ export function mountPosApplication(root: HTMLElement): () => void {
             }catch(error){proposalStatus.textContent=error instanceof Error?error.message:'Could not cancel proposal.';}
             finally{cancel.disabled=false;}
           });
-          // The cancellation endpoint is POST /cancel; set its exact route below.
-          cancel.addEventListener('click',()=>undefined);
           card.append(cancel);
         }
         proposalRows.append(card);
@@ -630,7 +628,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
       if(!response.ok)throw new Error('Saved orders request failed ('+response.status+').');
       const data=await response.json() as {orders?:SavedOrder[]};
-      const orders=Array.isArray(data.orders)?data.orders:[];
+      const orders=Array.isArray(data.orders)?data.orders:[];currentSavedOrders=orders;
       if(!orders.length)status(savedList,'No open, unpaid saved orders are available for correction.');
       for(const order of orders){
         const card=doc.createElement('article');card.className='pos-card';
@@ -645,6 +643,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     savedPanel.append(refreshSaved);panel.append(savedPanel);content.replaceChildren(panel);
     void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';});
     void renderOutbox();
+    void renderProposalOutbox();
 
   };
   renderPairing();
