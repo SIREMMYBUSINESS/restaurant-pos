@@ -4,7 +4,7 @@ import { reauthorizeSavedOrderAmendment } from './order-amendment-auth';
 import { calculateOrderTax } from './tax';
 
 type AmendmentLineInput = { line_id?: string; item_id?: string; quantity?: number; modifiers?: string[]; notes?: string | null };
-type AmendmentBody = {
+export type AmendmentBody = {
   amendment_id?: string; expected_revision?: number; pin?: string; reason?: string;
   order_type?: 'dine_in'|'takeaway'|'delivery'; dining_table_id?: string|null; notes?: string|null;
   lines?: AmendmentLineInput[];
@@ -24,7 +24,7 @@ async function digest(value:string) {
   return [...bytes].map(v=>v.toString(16).padStart(2,'0')).join('');
 }
 function fail(c:Context<AuthEnv>,status:400|401|403|404|409|422|429,error:string){return c.json({error},status);}
-function normalize(body:AmendmentBody) {
+export function normalizeSavedOrderAmendment(body:AmendmentBody) {
   if(!body||typeof body!=='object'||!uuid.test(body.amendment_id??'')) throw new TypeError('amendment_id must be a UUID');
   if(!Number.isSafeInteger(body.expected_revision)||(body.expected_revision??0)<1) throw new TypeError('expected_revision must be a positive integer');
   if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)) throw new TypeError('a valid 6–12 digit manager or owner PIN is required');
@@ -357,7 +357,7 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
 
   app.post('/orders/:orderId/amendments',async c=>{
     let body:ReturnType<typeof normalize>;
-    try{body=normalize(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
+    try{body=normalizeSavedOrderAmendment(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId');
     if(!orderId||orderId.length>128)return fail(c,400,'order id is invalid');
     if(!p.deviceId)return fail(c,403,'registered device session required');
