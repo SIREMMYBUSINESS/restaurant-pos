@@ -9,7 +9,8 @@ const make=(id='11111111-1111-4111-8111-111111111111'):AmendmentProposalDraft=>(
  lines:[{line_id:'line-1',item_id:'item-1',quantity:2,modifiers:['mod-1'],notes:'Lightly cooked'}],
 });
 test('proposal drafts persist by device and are idempotent',async()=>{
- const factory={open:(n:string,v?:number)=>indexedDB.open('proposal-'+crypto.randomUUID(),v)} as IDBFactory;
+ const name='proposal-'+crypto.randomUUID();
+ const factory={open:(_n:string,v?:number)=>indexedDB.open(name,v)} as IDBFactory;
  const first=new IndexedDbProposalOutbox(factory);await first.open();
  const row=await first.enqueue(scope,make(),100);
  assert.equal(row.state,'draft');assert.equal((await first.enqueue(scope,make(),101)).key,row.key);
