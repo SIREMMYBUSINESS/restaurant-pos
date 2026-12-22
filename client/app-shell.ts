@@ -328,7 +328,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const editor=doc.createElement('section');editor.className='pos-card';
       editor.append(Object.assign(doc.createElement('h3'),{textContent:'Correct '+order.order_number+' · revision '+order.revision_number}));
       const canAuthorize=session!.role==='owner'||session!.role==='manager';
-      if(!canAuthorize)status(editor,'A manager or owner must sign in on this paired device before saved-order corrections can be authorized.');
+      const canPropose=session!.role==='waiter'||session!.role==='cashier';
+      if(canPropose)status(editor,'Submit this correction for manager approval. Your waiter session stays active; no order changes until a manager approves.');
+      else if(!canAuthorize)status(editor,'This staff role cannot submit or authorize saved-order corrections.');
       const initialLines=order.lines.map(line=>{
         const options=modifierGroups.flatMap(group=>group.options).filter(option=>line.modifiers.includes(option.id));
         return {line_id:line.id,item_id:line.item_id,item_name:line.item_name_snapshot,quantity:line.quantity,
@@ -393,7 +395,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         catch(e){savedStatus.textContent=e instanceof Error?e.message:'Could not add item.';}
       });
       addRow.append(itemSelect,add);editor.append(addRow,addModifierPanel);
-      const submit=doc.createElement('button');submit.textContent='Submit correction';submit.disabled=!canAuthorize;
+      const submit=doc.createElement('button');submit.textContent=canPropose?'Send to manager for approval':'Submit correction';submit.disabled=!canAuthorize&&!canPropose;
       submit.addEventListener('click',async()=>{
         submit.disabled=true;
         try{
@@ -402,8 +404,44 @@ export function mountPosApplication(root: HTMLElement): () => void {
             dining_table_id:type.value==='dine_in'?table.value.trim():null,notes:orderNotes.value||null});
           const reason=doc.defaultView?.prompt('Reason for this saved-order correction (required).')??'';
           if(!reason.trim())throw new Error('A correction reason is required.');
+          if(canPropose){
+            const snapshot=correctionCart.snapshot();
+            const originalLineIds=new Set(order.lines.map(line=>line.id));
+            const proposal:AmendmentProposalDraft={
+              proposal_uuid:crypto.randomUUID(),order_id:order.id,expected_revision:order.revision_number,
+              reason:reason.trim(),order_type:snapshot.order_type,dining_table_id:snapshot.dining_table_id,
+              notes:snapshot.notes,
+              lines:snapshot.lines.map(line=>({
+                ...(originalLineIds.has(line.line_id)?{line_id:line.line_id}:{}),
+                item_id:line.item_id,quantity:line.quantity,modifiers:line.modifiers.map(option=>option.id),notes:line.notes,
+              })),
+            };
+            const local=await proposalOutbox!.enqueue(amendmentScope,proposal);
+            await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid);
+            savedStatus.textContent='PENDING SYNC — correction saved on this device; no order change has been made.';
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(order.id)+'/amendment-proposals',{
+                method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+                body:JSON.stringify(proposal),cache:'no-store',
+              });
+              const result=await response.json() as {proposal_id?:string;state?:string;expires_at?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
+              const nextState=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
+                result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
+              await proposalOutbox!.markServerState(amendmentScope,proposal.proposal_uuid,{
+                state:nextState,serverProposalId:result.proposal_id,expiresAt:result.expires_at,
+              });
+              savedStatus.textContent='AWAITING MANAGER — proposal submitted. Your waiter session remains active; the order is unchanged until approval.';
+              editor.remove();await refreshSavedOrders();await renderProposalOutbox();
+            }catch(error){
+              await proposalOutbox!.markPendingSync(amendmentScope,proposal.proposal_uuid,error instanceof Error?error.message:'Network submission failed.');
+              savedStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal submission failed')+'. The saved proposal can be retried without changing its identity.';
+              await renderProposalOutbox();
+            }
+            return;
+          }
           const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
-          if(!/^\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
+          if(!/^\\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
           const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
             verified_offline:false,authorized_at:new Date().toISOString()};}};
           const amendment=await authorizeOrderCorrection({orderId:order.id,expectedRevision:order.revision_number,
