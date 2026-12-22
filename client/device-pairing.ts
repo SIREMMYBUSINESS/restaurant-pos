@@ -6,6 +6,8 @@ export type PairedDevice = {
   deviceLabel: string;
 };
 export type StoredDeviceCredential = {
+  cloudApiBaseUrl?: string;
+  businessSlug?: string;
   token: string;
   tokenType: 'Bearer';
   expiresAt: string;
@@ -67,7 +69,18 @@ function isCredential(value: unknown): value is StoredDeviceCredential {
   if (!value || typeof value !== 'object') return false;
   const item = value as Partial<StoredDeviceCredential>;
   const device = item.device;
-  return typeof item.token === 'string' && TOKEN_PATTERN.test(item.token) &&
+  const hasCloudApi = typeof item.cloudApiBaseUrl === 'string' && typeof item.businessSlug === 'string';
+  const cloudApiValid = item.cloudApiBaseUrl === undefined && item.businessSlug === undefined ||
+    hasCloudApi && (() => {
+      try {
+        const url = new URL(item.cloudApiBaseUrl!);
+        const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname);
+        return (url.protocol === 'https:' || (url.protocol === 'http:' && loopback)) &&
+          !url.username && !url.password && !url.search && !url.hash &&
+          /^[a-z0-9-]{2,80}$/.test(item.businessSlug!);
+      } catch { return false; }
+    })();
+  return cloudApiValid && typeof item.token === 'string' && TOKEN_PATTERN.test(item.token) &&
     item.tokenType === 'Bearer' && typeof item.expiresAt === 'string' &&
     Number.isFinite(Date.parse(item.expiresAt)) && !!device &&
     typeof device.deviceId === 'string' && typeof device.businessId === 'string' &&

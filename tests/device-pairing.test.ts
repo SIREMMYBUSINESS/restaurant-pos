@@ -87,4 +87,28 @@ describe('POS device pairing and secure credential storage', () => {
     const client = new DevicePairingClient({ hubUrl: 'https://pos-hub.example.test', credentials: store });
     await assert.rejects(() => client.pair('not-a-pairing-code'), /pairing code is invalid/);
   });
+  it('persists validated cloud API address and business slug from the hub pairing response', async () => {
+    const nativeVault = new MemoryNativeVault();
+    const store = new NativeDeviceCredentialStore(nativeVault);
+    const configured = { ...credential, cloudApiBaseUrl: 'https://pos-api.example.test', businessSlug: 'demo-restaurant' };
+    const client = new DevicePairingClient({
+      hubUrl: 'https://pos-hub.example.test',
+      credentials: store,
+      fetcher: (async () => new Response(JSON.stringify(configured), { status: 201 })) as typeof fetch,
+    });
+    await client.pair(token);
+    assert.deepEqual(await store.get(device.deviceId), configured);
+  });
+
+  it('rejects insecure or malformed cloud configuration returned by a hub', async () => {
+    const store = new NativeDeviceCredentialStore(new MemoryNativeVault());
+    const insecure = { ...credential, cloudApiBaseUrl: 'http://pos-api.example.test', businessSlug: 'demo-restaurant' };
+    const client = new DevicePairingClient({
+      hubUrl: 'https://pos-hub.example.test',
+      credentials: store,
+      fetcher: (async () => new Response(JSON.stringify(insecure), { status: 201 })) as typeof fetch,
+    });
+    await assert.rejects(() => client.pair(token), /pairing_response_invalid/);
+  });
+
 });

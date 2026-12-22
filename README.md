@@ -11,7 +11,7 @@ There is no top-level `frontend/` directory. The browser application is under `c
 - `client/main.ts` mounts the POS application.
 - `client/app-shell.ts` contains the current waiter and kitchen screens.
 - `client/pos-session.ts` handles staff sign-in/session integration.
-- `client/device-pairing.ts` and `client/native-secure-storage.ts` implement paired-device setup and the native credential-storage adapter.
+- `client/device-pairing.ts` and `client/native-secure-storage.ts` implement paired-device setup and the native credential-storage adapter. The local hub can provide the cloud API address and business slug during pairing; see `docs/paired-cloud-pos-configuration.md`.
 - `client/offline/` contains the IndexedDB order outbox, local kitchen store, sync coordinator and POS order/kitchen lifecycle host.
 - `index.html` and `vite.config.ts` are the Vite application entry/build configuration.
 
