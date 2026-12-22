@@ -268,8 +268,8 @@ export async function applySavedOrderAmendment(
       statements.push(db.prepare(`INSERT INTO audit_events
         (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
         VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,
-          proposalApproval.requesterUserId,'order.amendment.proposal.approved','order_amendment_proposal',
-          proposalApproval.proposalId,JSON.stringify({order_id:orderId,approver_user_id:auth.actorUserId,
+          auth.actorUserId,'order.amendment.proposal.approved','order_amendment_proposal',
+          proposalApproval.proposalId,JSON.stringify({order_id:orderId,requester_user_id:proposalApproval.requesterUserId,approver_user_id:auth.actorUserId,
             approver_role:auth.actorRole,proposal_uuid:proposalApproval.proposalUuid,revision:resulting})));
     }
     statements.push(db.prepare(`INSERT INTO audit_events

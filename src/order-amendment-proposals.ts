@@ -1,6 +1,6 @@
 import { Hono, type Context } from 'hono';
 import { authenticate, type AuthEnv, type AuthPrincipal } from './auth';
-import { reauthorizeSavedOrderAmendment } from './order-amendment-auth';
+import { reauthorizeManagerApproval } from './order-amendment-auth';
 import { applySavedOrderAmendment, normalizeSavedOrderAmendment, type AmendmentBody } from './order-amendments';
 
 type ProposalLine = {
@@ -95,6 +95,58 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
   };
   app.use('/orders/*/amendment-proposals', guard);
   app.use('/orders/*/amendment-proposals/*', guard);
+  app.use('/amendment-proposals', guard);
+  app.use('/amendment-proposals/*', guard);
+
+
+  // A manager proves their identity with a fresh PIN on the requester's
+  // authenticated terminal. No manager session or replacement token is issued.
+  app.post('/amendment-proposals/manager-queue', async c => {
+    const p=c.get('principal'),db=c.env.DB;
+    let body:{manager_user_id?:string;pin?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string}>();}catch{return fail(c,400,'manager identity and PIN are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))
+      return fail(c,400,'manager identity and a valid 6–12 digit PIN are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
+      auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
+    const now=new Date().toISOString();
+    await db.prepare(`UPDATE order_amendment_proposals SET state='expired',updated_at=?,terminal_reason='expired'
+      WHERE business_id=? AND outlet_id=? AND state='awaiting_manager' AND expires_at<=?`)
+      .bind(now,p.businessId,p.outletId,now).run();
+    await db.prepare(`UPDATE order_amendment_proposals SET state='stale',updated_at=?,terminal_reason='order_changed'
+      WHERE business_id=? AND outlet_id=? AND state='awaiting_manager' AND EXISTS (
+        SELECT 1 FROM orders o WHERE o.business_id=order_amendment_proposals.business_id
+          AND o.outlet_id=order_amendment_proposals.outlet_id AND o.id=order_amendment_proposals.order_id
+          AND (o.status NOT IN ('open','submitted') OR o.revision_number<>order_amendment_proposals.expected_revision
+            OR EXISTS (SELECT 1 FROM payments pay WHERE pay.business_id=o.business_id AND pay.order_id=o.id AND pay.status='recorded')
+            OR EXISTS (SELECT 1 FROM receipt_issuances receipt WHERE receipt.business_id=o.business_id
+              AND receipt.outlet_id=o.outlet_id AND receipt.order_id=o.id))
+      )`)
+      .bind(now,p.businessId,p.outletId).run();
+    const rows=await db.prepare(`SELECT p.id,p.proposal_uuid,p.order_id,p.expected_revision,p.canonical_payload_json,
+      p.created_at,p.expires_at,p.requester_user_id,u.display_name AS requester_name,
+      o.order_number,o.revision_number,o.order_type,o.dining_table_id,o.notes,o.total_minor,o.currency
+      FROM order_amendment_proposals p
+      JOIN staff_users u ON u.business_id=p.business_id AND u.id=p.requester_user_id
+      JOIN orders o ON o.business_id=p.business_id AND o.id=p.order_id AND o.outlet_id=p.outlet_id
+      WHERE p.business_id=? AND p.outlet_id=? AND p.state='awaiting_manager' AND p.expires_at>?
+      ORDER BY p.created_at ASC,p.id ASC LIMIT 50`)
+      .bind(p.businessId,p.outletId,now).all<{
+        id:string;proposal_uuid:string;order_id:string;expected_revision:number;canonical_payload_json:string;
+        created_at:string;expires_at:string;requester_user_id:string;requester_name:string;
+        order_number:string;revision_number:number;order_type:string;dining_table_id:string|null;
+        notes:string|null;total_minor:number;currency:string;
+      }>();
+    return c.json({proposals:(rows.results??[]).map(row=>({
+      proposal_id:row.id,proposal_uuid:row.proposal_uuid,order_id:row.order_id,
+      expected_revision:row.expected_revision,proposal:JSON.parse(row.canonical_payload_json),
+      created_at:row.created_at,expires_at:row.expires_at,
+      requester:{user_id:row.requester_user_id,display_name:row.requester_name},
+      order:{order_number:row.order_number,revision_number:row.revision_number,order_type:row.order_type,
+        dining_table_id:row.dining_table_id,notes:row.notes,total_minor:row.total_minor,currency:row.currency},
+    }))});
+  });
 
   app.post('/orders/:orderId/amendment-proposals', async c => {
     let body: ReturnType<typeof normalize>;
@@ -247,16 +299,17 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,row.id).first<{state:string}>();
     return c.json({proposal_id:row.id,state:updated?.state ?? 'unknown'});
   });
-  // Manager approval is performed on the manager's own paired device and PIN.
-  // The shared amendment executor adds the proposal transition to the same D1 batch
-  // as the order, pricing, ledger, audit, and KDS event projections.
+  // The manager identity and fresh PIN are verified against current staff records
+  // while the waiter's bearer session remains active. The shared amendment executor
+  // adds the decision to the same D1 batch as the order, ledger, audit, and KDS events.
   app.post('/orders/:orderId/amendment-proposals/:proposalId/approve', async c => {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
-    let body:{pin?:string};
-    try{body=await c.req.json<{pin?:string}>();}catch{return fail(c,400,'manager PIN is required');}
-    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))return fail(c,400,'a valid 6–12 digit manager or owner PIN is required');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+    let body:{manager_user_id?:string;pin?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string}>();}catch{return fail(c,400,'manager identity and PIN are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin))
+      return fail(c,400,'manager identity and a valid 6–12 digit PIN are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const prior=await db.prepare(`SELECT id,proposal_uuid,requester_user_id,requester_device_id,expected_revision,
       canonical_payload_json,state,expires_at,decision_result_json
@@ -276,7 +329,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         WHERE business_id=? AND id=? AND state='awaiting_manager'`).bind(now,p.businessId,proposalId).run();
       return fail(c,410,'proposal has expired');
     }
-    if(p.staffUserId===prior.requester_user_id)return fail(c,403,'the requesting staff member cannot approve their own proposal');
+    if(auth.actorUserId===prior.requester_user_id)return fail(c,403,'the requesting staff member cannot approve their own proposal');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
@@ -303,7 +356,12 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,orderId).first();
     const receipt=await db.prepare(`SELECT id FROM receipt_issuances WHERE business_id=? AND outlet_id=? AND order_id=? LIMIT 1`)
       .bind(p.businessId,p.outletId,orderId).first();
-    if(payment||receipt)return fail(c,409,'orders with recorded payments or issued receipts cannot be amended');
+    if(payment||receipt){
+      await db.prepare(`UPDATE order_amendment_proposals SET state='stale',updated_at=?,terminal_reason='order_settled'
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'`)
+        .bind(now,p.businessId,p.outletId,orderId,proposalId).run();
+      return fail(c,409,'orders with recorded payments or issued receipts cannot be amended; proposal marked stale');
+    }
     let payload:Record<string,unknown>;
     try{payload=JSON.parse(prior.canonical_payload_json) as Record<string,unknown>;}catch{return fail(c,409,'proposal payload is invalid');}
     let amendment;
@@ -316,20 +374,20 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
 
   app.post('/orders/:orderId/amendment-proposals/:proposalId/reject', async c => {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
-    let body:{pin?:string;reason?:string};
-    try{body=await c.req.json<{pin?:string;reason?:string}>();}catch{return fail(c,400,'manager PIN and rejection reason are required');}
-    if(typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
+    let body:{manager_user_id?:string;pin?:string;reason?:string};
+    try{body=await c.req.json<{manager_user_id?:string;pin?:string;reason?:string}>();}catch{return fail(c,400,'manager identity, PIN and rejection reason are required');}
+    if(typeof body.manager_user_id!=='string'||typeof body.pin!=='string'||!/^\d{6,12}$/.test(body.pin)||
       typeof body.reason!=='string'||body.reason.trim().length<1||body.reason.trim().length>500)
-      return fail(c,400,'a valid 6–12 digit manager PIN and 1–500 character reason are required');
-    const auth=await reauthorizeSavedOrderAmendment(db,p,body.pin);
-    if(!auth.authorized)return fail(c,auth.reason==='device_required'?403:auth.reason==='locked'?429:403,
+      return fail(c,400,'manager identity, a valid 6–12 digit PIN and 1–500 character reason are required');
+    const auth=await reauthorizeManagerApproval(db,p,body.manager_user_id,body.pin);
+    if(!auth.authorized)return fail(c,auth.reason==='locked'?429:403,
       auth.reason==='locked'?'manager PIN is temporarily locked':'current owner or manager PIN verification failed');
     const proposal=await db.prepare(`SELECT id,requester_user_id,requester_device_id,state,expires_at,decision_result_json
       FROM order_amendment_proposals WHERE business_id=? AND outlet_id=? AND order_id=? AND id=?`)
       .bind(p.businessId,p.outletId,orderId,proposalId)
       .first<{id:string;requester_user_id:string;requester_device_id:string;state:string;expires_at:string;decision_result_json:string|null}>();
     if(!proposal)return fail(c,404,'proposal not found');
-    if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
+    if(auth.actorUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
     if(proposal.state==='rejected'&&proposal.decision_result_json)return c.json({...JSON.parse(proposal.decision_result_json),replayed:true});
     if(proposal.state!=='awaiting_manager')return fail(c,409,`proposal is already ${proposal.state}`);
     const now=new Date().toISOString();
@@ -338,7 +396,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         WHERE business_id=? AND id=? AND state='awaiting_manager'`).bind(now,p.businessId,proposalId).run();
       return fail(c,410,'proposal has expired');
     }
-    if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
+    if(auth.actorUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
