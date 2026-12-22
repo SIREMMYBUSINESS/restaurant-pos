@@ -157,11 +157,12 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE staff_user_id='manager'").get()?.n), 0);
     } finally { f.db.close(); }
   });
-  it('expires a proposal before returning the manager queue and never changes the order', async () => {
+  it('expires a proposal before returning the manager queue and never changes the order', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T18:00:00.000Z') });
     const f = await fixture();
     try {
       const { proposal_id } = await createProposal(f);
-      f.db.raw.prepare("UPDATE order_amendment_proposals SET expires_at='2020-01-01T00:00:00.000Z' WHERE id=?").run(proposal_id);
+      t.mock.timers.tick(11 * 60 * 1000);
       const response = await request(f, WAITER_TOKEN, '/amendment-proposals/manager-queue', 'POST',
         { manager_user_id: 'manager', pin: '481592' });
       assert.equal(response.status, 200);
