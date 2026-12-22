@@ -508,6 +508,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
             });
             const result=await response.json() as {state?:string;error?:string};
             if(!response.ok)throw new Error(result.error??'Manager decision failed ('+response.status+').');
+            if(result.state==='accepted'||result.state==='rejected'){
+              try{
+                const localProposal=(await proposalOutbox!.list(proposalScope)).find(row=>row.proposal.proposal_uuid===item.proposal.proposal_uuid);
+                if(localProposal)await proposalOutbox!.markServerState(proposalScope,item.proposal.proposal_uuid,{state:result.state});
+              }catch{/* The server decision is authoritative; a later status refresh can reconcile local storage. */}
+            }
             managerStatus.textContent=decision==='approve'?'APPROVED — order and KDS correction have been updated.':'REJECTED — order remains unchanged.';
             card.remove();await refreshSavedOrders();await renderProposalOutbox();
           }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Manager decision failed.';}
