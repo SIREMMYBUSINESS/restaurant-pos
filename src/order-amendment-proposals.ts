@@ -289,9 +289,9 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,row.id).first<{state:string}>();
     return c.json({proposal_id:row.id,state:updated?.state ?? 'unknown'});
   });
-  // Manager approval is performed on the manager's own paired device and PIN.
-  // The shared amendment executor adds the proposal transition to the same D1 batch
-  // as the order, pricing, ledger, audit, and KDS event projections.
+  // The manager identity and fresh PIN are verified against current staff records
+  // while the waiter's bearer session remains active. The shared amendment executor
+  // adds the decision to the same D1 batch as the order, ledger, audit, and KDS events.
   app.post('/orders/:orderId/amendment-proposals/:proposalId/approve', async c => {
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId'),proposalId=c.req.param('proposalId');
     let body:{manager_user_id?:string;pin?:string};
