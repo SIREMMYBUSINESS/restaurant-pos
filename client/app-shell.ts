@@ -328,17 +328,23 @@ export function mountPosApplication(root: HTMLElement): () => void {
         queue.append(entry);
       }
       if(!rows.length)status(queue,'No saved-order corrections queued.');
+      const retryPinLabel=doc.createElement('label');retryPinLabel.textContent='Fresh owner/manager PIN to retry';
+      const retryPin=doc.createElement('input');retryPin.type='password';retryPin.inputMode='numeric';retryPin.minLength=6;retryPin.maxLength=12;retryPin.autocomplete='off';retryPin.setAttribute('aria-label','Fresh owner or manager PIN to retry correction');retryPinLabel.append(retryPin);
       const retry=doc.createElement('button');retry.textContent='Retry oldest pending correction';retry.disabled=!pending.some(row=>row.state==='pending')||session!.role!=='owner'&&session!.role!=='manager';
       retry.addEventListener('click',async()=>{
-        const pin=doc.defaultView?.prompt('Re-enter the existing owner/manager PIN to retry this correction (6–12 digits).')??'';
-        if(!/^\d{6,12}$/.test(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
-        const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
-        if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
-        const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
-          record:claimed,leaseToken,outbox:amendmentOutbox!});
-        savedStatus.textContent=result.message;await renderOutbox();
+        const pin=retryPin.value;retryPin.value='';
+        if(!isValidStaffPin(pin)){savedStatus.textContent='A valid fresh owner/manager PIN is required.';return;}
+        retry.disabled=true;
+        try{
+          const leaseToken=crypto.randomUUID(),claimed=await amendmentOutbox!.claimNext(amendmentScope,leaseToken);
+          if(!claimed){savedStatus.textContent='No pending correction is ready to retry.';return;}
+          const result=await sendClaimedAmendment({apiBaseUrl,accessToken:session!.token,pin,scope:amendmentScope,
+            record:claimed,leaseToken,outbox:amendmentOutbox!});
+          savedStatus.textContent=result.message;await renderOutbox();
+        }catch(error){savedStatus.textContent=error instanceof Error?error.message:'Correction retry failed.';}
+        finally{retry.disabled=false;}
       });
-      queue.append(retry);outboxPanel.replaceChildren(queue);
+      queue.append(retryPinLabel,retry);outboxPanel.replaceChildren(queue);
     };
     const proposalScope:ProposalScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
     const proposalPanel=doc.createElement('section');proposalPanel.className='pos-card';
