@@ -207,7 +207,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           }else if(!localNotice){localNotice='Local hub credential expired. Pair this device again.';}
 
           try{
-            const cloudResponse=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
+            const cloudResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
               headers:{authorization:'Bearer '+session!.token},cache:'no-store'
             });
             if(!cloudResponse.ok)throw new Error('Cloud KDS request failed ('+cloudResponse.status+').');
@@ -221,7 +221,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             const heading=doc.createElement('h3');heading.textContent='Accepted cloud orders';nextList.append(heading);
             const correctionText=(event:Record<string,unknown>)=>{
               const presentation=presentKdsCorrection(event);
-              return presentation.label+' · '+presentation.change+'\\n'+presentation.attribution+
+              return presentation.label+' · '+presentation.change+'\n'+presentation.attribution+
                 (presentation.timestamp?' · '+presentation.timestamp:'');
             };
             for(const ticket of cloudTickets){
