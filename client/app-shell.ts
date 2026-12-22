@@ -29,7 +29,9 @@ const css = `
 .pos-order-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.pos-order-fields label{min-width:0}.pos-menu-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr))}
 .pos-cart{gap:12px!important}.pos-cart-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #edf1f5}.pos-cart-line:last-of-type{border-bottom:0}.pos-cart-name{font-weight:650;overflow-wrap:anywhere}.pos-cart-controls{display:flex;align-items:center;gap:6px}.pos-cart-controls button{min-width:42px;min-height:42px;padding:7px 11px}.pos-cart-controls .pos-remove{background:#fff;color:var(--danger);border-color:#efcaca}
 .pos-kds-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-items:start}.pos-kds-ticket{border-top:4px solid var(--brand)}.pos-kds-ticket>h3{font-size:1.1rem}.pos-correction{white-space:pre-wrap;border-left:4px solid #d99a28;background:#fff8e9}.pos-empty{color:var(--muted);font-style:italic}
-@media(max-width:760px){.pos{padding:14px}.pos>h1{margin-bottom:16px;padding:16px;border-radius:14px}.pos-order-fields{grid-template-columns:1fr}.pos-grid,.pos-menu-grid,.pos-kds-grid{grid-template-columns:1fr}.pos-card{padding:14px}.pos-topbar{align-items:flex-start}.pos-topbar button{width:100%}.pos-cart-line{grid-template-columns:minmax(0,1fr) auto}.pos-cart-controls button{min-width:44px;min-height:44px}}
+.pos [hidden]{display:none!important}.pos-workspace-nav{display:flex;gap:8px;flex-wrap:wrap;padding:6px;border:1px solid var(--line);border-radius:14px;background:var(--surface)}.pos-workspace-nav button{background:transparent;color:var(--ink);border-color:transparent}.pos-workspace-nav button[aria-selected="true"]{background:var(--brand);color:#fff}.pos-order-layout{display:grid;grid-template-columns:minmax(0,1.55fr) minmax(300px,.85fr);align-items:start;gap:18px}.pos-order-layout .pos-menu-grid{align-content:start}.pos-order-layout .pos-cart{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}
+@media(max-width:900px){.pos-order-layout{grid-template-columns:minmax(0,1fr) minmax(280px,.9fr)}}
+@media(max-width:760px){.pos-order-layout{grid-template-columns:1fr}.pos-order-layout .pos-cart{position:static;max-height:none;overflow:visible}.pos{padding:14px}.pos>h1{margin-bottom:16px;padding:16px;border-radius:14px}.pos-order-fields{grid-template-columns:1fr}.pos-grid,.pos-menu-grid,.pos-kds-grid{grid-template-columns:1fr}.pos-card{padding:14px}.pos-topbar{align-items:flex-start}.pos-topbar button{width:100%}.pos-cart-line{grid-template-columns:minmax(0,1fr) auto}.pos-cart-controls button{min-width:44px;min-height:44px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 `;
 
@@ -282,6 +284,16 @@ export function mountPosApplication(root: HTMLElement): () => void {
       status(panel,'This staff role cannot create orders.');content.replaceChildren(panel);return;
     }
     panel.append(Object.assign(doc.createElement('h2'),{textContent:'Create order'}));
+    const orderPane=doc.createElement('section');orderPane.className='pos-order-pane';
+    const correctionsPane=doc.createElement('section');correctionsPane.className='pos-corrections-pane';correctionsPane.hidden=true;
+    const workspaceNav=doc.createElement('nav');workspaceNav.className='pos-workspace-nav';workspaceNav.setAttribute('aria-label','Waiter workspace');workspaceNav.setAttribute('role','tablist');
+    const orderTab=doc.createElement('button');orderTab.type='button';orderTab.textContent='New order';orderTab.setAttribute('role','tab');orderTab.setAttribute('aria-selected','true');orderTab.setAttribute('aria-controls','pos-order-pane');
+    const correctionsTab=doc.createElement('button');correctionsTab.type='button';correctionsTab.textContent='Saved orders & approvals';correctionsTab.setAttribute('role','tab');correctionsTab.setAttribute('aria-selected','false');correctionsTab.setAttribute('aria-controls','pos-corrections-pane');
+    orderPane.id='pos-order-pane';orderPane.setAttribute('role','tabpanel');orderPane.setAttribute('aria-labelledby','pos-order-tab');orderTab.id='pos-order-tab';
+    correctionsPane.id='pos-corrections-pane';correctionsPane.setAttribute('role','tabpanel');correctionsPane.setAttribute('aria-labelledby','pos-corrections-tab');correctionsTab.id='pos-corrections-tab';
+    const activateWorkspaceTab=(tab:'orders'|'corrections')=>{const showOrders=tab==='orders';orderPane.hidden=!showOrders;correctionsPane.hidden=showOrders;orderTab.setAttribute('aria-selected',String(showOrders));correctionsTab.setAttribute('aria-selected',String(!showOrders));};
+    orderTab.addEventListener('click',()=>activateWorkspaceTab('orders'));correctionsTab.addEventListener('click',()=>activateWorkspaceTab('corrections'));
+    workspaceNav.append(orderTab,correctionsTab);panel.append(workspaceNav,orderPane);
     const orderType=doc.createElement('select');
     for(const value of ['takeaway','dine_in','delivery']){const option=doc.createElement('option');option.value=value;option.textContent=value.replace('_',' ');orderType.append(option);}
     orderType.value=draftOrderType;
@@ -292,7 +304,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     notes.addEventListener('input',()=>{draftNotes=notes.value;});
     const fields=doc.createElement('div');fields.className='pos-order-fields';
     for(const [labelText,control] of [['Order type',orderType],['Table',table],['Order notes',notes]] as const){const label=doc.createElement('label');label.textContent=labelText;label.append(control);fields.append(label);}
-    panel.append(fields);
+    orderPane.append(fields);
     const menuPanel=doc.createElement('div');menuPanel.className='pos-grid pos-menu-grid';
     const cartPanel=doc.createElement('section');cartPanel.className='pos-card pos-cart';
     const renderCartView=()=>{
@@ -357,7 +369,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       button.addEventListener('click',()=>{const quantity=cart.get(item.id)||0;if(quantity>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};state.textContent=orderNotice.message;}else{cart.set(item.id,quantity+1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';}renderCartView();});
       menuPanel.append(button);
     }
-    panel.append(menuPanel,cartPanel);
+    const orderLayout=doc.createElement('div');orderLayout.className='pos-order-layout';orderLayout.append(menuPanel,cartPanel);orderPane.append(orderLayout);
     renderCartView();
 
     const savedPanel=doc.createElement('section');savedPanel.className='pos-card';
@@ -752,7 +764,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     };
     const refreshSaved=doc.createElement('button');refreshSaved.textContent='Refresh saved orders';
     refreshSaved.addEventListener('click',()=>void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';}));
-    savedPanel.append(refreshSaved);panel.append(savedPanel);content.replaceChildren(panel);
+    savedPanel.append(refreshSaved);correctionsPane.append(savedPanel);panel.append(correctionsPane);content.replaceChildren(panel);
     void refreshSavedOrders().catch(error=>{savedStatus.textContent=error instanceof Error?error.message:'Could not load saved orders.';});
     void renderOutbox();
     void renderProposalOutbox();
