@@ -35,6 +35,8 @@ const css = `
 
 type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
 type SavedOrder = {id:string;order_number:string;order_type:'dine_in'|'takeaway'|'delivery';dining_table_id:string|null;notes:string|null;status:string;revision_number:number;total_minor:number;currency:string;created_at:string;lines:Array<{id:string;item_id:string;item_name_snapshot:string;quantity:number;unit_price_minor:number;line_total_minor:number;notes:string|null;modifiers:string[]}>};
+const formatMoney=(minor:number,currency='GMD')=>new Intl.NumberFormat('en-GM',{style:'currency',currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(minor/100);
+
 type Session = PosStaffSession;
 type Host = PosOrderKitchenHost;
 
@@ -281,7 +283,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       for(const [id,quantity] of cart){
         const item=menu.find(row=>row.id===id);if(!item)continue;
         const row=doc.createElement('div');row.className='pos-cart-line';
-        const name=doc.createElement('span');name.className='pos-cart-name';name.textContent=item.name+' · '+(item.price_minor/100).toFixed(2);
+        const name=doc.createElement('span');name.className='pos-cart-name';name.textContent=item.name+' · '+formatMoney(item.price_minor);
         const controls=doc.createElement('div');controls.className='pos-cart-controls';
         const minus=doc.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');
         minus.addEventListener('click',()=>{const next=(cart.get(id)||0)-1;if(next<=0)cart.delete(id);else cart.set(id,next);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
@@ -292,6 +294,13 @@ export function mountPosApplication(root: HTMLElement): () => void {
         remove.addEventListener('click',()=>{cart.delete(id);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
         controls.append(minus,count,plus,remove);row.append(name,controls);cartPanel.append(row);
       }
+      const subtotalMinor=[...cart.entries()].reduce((sum,[id,quantity])=>{
+        const item=menu.find(row=>row.id===id);return sum+(item?item.price_minor*quantity:0);
+      },0);
+      const totals=doc.createElement('section');totals.className='pos-status';totals.setAttribute('aria-label','Order subtotal');
+      const subtotal=doc.createElement('strong');subtotal.textContent='Subtotal · '+formatMoney(subtotalMinor);
+      const taxNote=doc.createElement('p');taxNote.textContent='VAT/tax and the final total are confirmed by the server after cloud acceptance. A PENDING SYNC draft is not a sale and cannot be charged.';
+      totals.append(subtotal,taxNote);cartPanel.append(totals);
       const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=cart.size===0;
       save.addEventListener('click',async()=>{
         save.disabled=true;
@@ -325,7 +334,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     for(const item of menu){
       const button=doc.createElement('button');button.className='pos-card pos-menu-item';
       const name=doc.createElement('strong');name.textContent=item.name;
-      const price=doc.createElement('small');price.textContent=(item.price_minor/100).toFixed(2)+' · Add to order';
+      const price=doc.createElement('small');price.textContent=formatMoney(item.price_minor)+' · Add to order';
       button.append(name,price);button.setAttribute('aria-label','Add '+item.name+' to order');
       button.addEventListener('click',()=>{const quantity=cart.get(item.id)||0;if(quantity>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};state.textContent=orderNotice.message;}else{cart.set(item.id,quantity+1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';}renderCartView();});
       menuPanel.append(button);
@@ -496,7 +505,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         beforePanel.append(Object.assign(doc.createElement('strong'),{textContent:'Before'}));
         if(before){
           status(beforePanel,'Current revision '+before.revision_number+' · '+(beforeMatchesRevision?'matches proposal revision':'does not match proposal revision')+' · '+before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
-          status(beforePanel,'Current total: '+(before.total_minor/100).toFixed(2)+' '+before.currency);
+          status(beforePanel,'Current total: '+formatMoney(before.total_minor,before.currency));
           for(const line of before.lines){
             const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
             status(beforePanel,line.quantity+' × '+line.item_name_snapshot+(modifiers.length?' · '+modifiers.join(', '):'')+' · '+(line.notes??'No prep note'));
@@ -718,7 +727,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       for(const order of orders){
         const card=doc.createElement('article');card.className='pos-card';
         card.append(Object.assign(doc.createElement('strong'),{textContent:order.order_number+' · '+order.status.toUpperCase()}));
-        status(card,order.order_type.replace('_',' ')+' · revision '+order.revision_number+' · '+(order.total_minor/100).toFixed(2)+' '+order.currency);
+        status(card,order.order_type.replace('_',' ')+' · revision '+order.revision_number+' · '+formatMoney(order.total_minor,order.currency));
         for(const line of order.lines)status(card,line.quantity+' × '+line.item_name_snapshot);
         const edit=doc.createElement('button');edit.textContent='Correct saved order';edit.addEventListener('click',()=>renderCorrectionEditor(order));card.append(edit);savedList.append(card);
       }
