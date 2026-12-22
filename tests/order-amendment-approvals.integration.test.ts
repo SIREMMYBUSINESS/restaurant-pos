@@ -33,13 +33,11 @@ class TestDb {
   close() { this.raw.close(); }
 }
 const WAITER_TOKEN = 'c'.repeat(64);
-const MANAGER_TOKEN = 'd'.repeat(64);
 const PROPOSAL = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
 async function fixture() {
   const db = new TestDb(), q = (sql: string, ...values: unknown[]) => db.raw.prepare(sql).run(...values as never[]);
   const managerPinHash = await hashStaffPin('481592');
   const waiterTokenHash = createHash('sha256').update(WAITER_TOKEN).digest('hex');
-  const managerTokenHash = createHash('sha256').update(MANAGER_TOKEN).digest('hex');
   q("INSERT INTO businesses(id,name,slug) VALUES('biz','Restaurant','restaurant')");
   q("INSERT INTO outlets(id,business_id,name,code) VALUES('outlet','biz','Main','MAIN')");
   q("INSERT INTO staff_users(id,business_id,display_name,role) VALUES('waiter','biz','Waiter','waiter')");
@@ -47,9 +45,7 @@ async function fixture() {
   q("INSERT INTO staff_outlet_access(business_id,staff_user_id,outlet_id) VALUES('biz','waiter','outlet')");
   q("INSERT INTO staff_outlet_access(business_id,staff_user_id,outlet_id) VALUES('biz','manager','outlet')");
   q("INSERT INTO pos_devices(id,business_id,outlet_id,staff_user_id,device_label) VALUES('waiter-device','biz','outlet','waiter','Waiter POS')");
-  q("INSERT INTO pos_devices(id,business_id,outlet_id,staff_user_id,device_label) VALUES('manager-device','biz','outlet','manager','Manager POS')");
   q("INSERT INTO auth_sessions(id,business_id,staff_user_id,outlet_id,device_id,token_hash,expires_at) VALUES('waiter-session','biz','waiter','outlet','waiter-device',?,'2099-01-01T00:00:00.000Z')", waiterTokenHash);
-  q("INSERT INTO auth_sessions(id,business_id,staff_user_id,outlet_id,device_id,token_hash,expires_at) VALUES('manager-session','biz','manager','outlet','manager-device',?,'2099-01-01T00:00:00.000Z')", managerTokenHash);
   q("INSERT INTO menu_categories(id,business_id,name) VALUES('food','biz','Food')");
   q("INSERT INTO menu_items(id,business_id,category_id,name,price_minor) VALUES('rice','biz','food','Jollof Rice',500)");
   q("INSERT INTO orders(id,business_id,outlet_id,client_uuid,order_number,order_type,status,currency,subtotal_minor,tax_minor,discount_minor,total_minor,notes,created_by) VALUES('order','biz','outlet','client','POS-1','takeaway','submitted','GMD',1000,0,0,1000,NULL,'waiter')");
@@ -78,7 +74,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
     const f = await fixture();
     try {
       const { proposal_id } = await createProposal(f);
-      const response = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
+      const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '481592' });
       assert.equal(response.status, 201);
       const result = await response.json() as { revision: number; total_minor: number; status: string; replayed: boolean };
       assert.equal(result.revision, 2);
@@ -99,7 +95,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       const eventKinds = f.db.raw.prepare("SELECT event_kind FROM kitchen_amendment_events WHERE order_id='order' ORDER BY event_index").all() as Array<{event_kind:string}>;
       assert.deepEqual(eventKinds.map(event => event.event_kind), ['quantity_changed','line_note_changed']);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='order.amendment.proposal.approved'").get()?.n), 1);
-      const replay = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
+      const replay = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '481592' });
       assert.equal(replay.status, 200);
       assert.equal((await replay.json() as {replayed:boolean}).replayed, true);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments WHERE order_id='order'").get()?.n), 1);
@@ -110,7 +106,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
     const f = await fixture();
     try {
       const { proposal_id } = await createProposal(f);
-      const response = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/reject`, 'POST',
+      const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/reject`, 'POST',
         { pin: '481592', reason: 'Kitchen cannot fulfil this change' });
       assert.equal(response.status, 200);
       assert.equal((await response.json() as {state:string}).state, 'rejected');
@@ -126,9 +122,9 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
     const f = await fixture();
     try {
       const { proposal_id } = await createProposal(f);
-      const self = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
+      const self = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'waiter', pin: '481592' });
       assert.equal(self.status, 403);
-      const invalid = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '000000' });
+      const invalid = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '000000' });
       assert.equal(invalid.status, 403);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
       assert.equal(Number(f.db.raw.prepare("SELECT revision_number FROM orders WHERE id='order'").get()?.revision_number), 1);
@@ -140,10 +136,24 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
     try {
       const { proposal_id } = await createProposal(f);
       f.db.raw.prepare("UPDATE pos_devices SET revoked_at='2026-12-22T00:00:00.000Z' WHERE id='waiter-device'").run();
-      const response = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
+      const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '481592' });
       assert.equal(response.status, 409);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
       assert.equal(Number(f.db.raw.prepare("SELECT revision_number FROM orders WHERE id='order'").get()?.revision_number), 1);
+    } finally { f.db.close(); }
+  });
+  it('loads the manager queue with a fresh manager PIN while keeping only the waiter session active', async () => {
+    const f = await fixture();
+    try {
+      await createProposal(f);
+      const response = await request(f, WAITER_TOKEN, '/amendment-proposals/manager-queue', 'POST',
+        { manager_user_id: 'manager', pin: '481592' });
+      assert.equal(response.status, 200);
+      const result = await response.json() as { proposals: Array<{ proposal: { reason: string }; requester: { user_id: string } }> };
+      assert.equal(result.proposals.length, 1);
+      assert.equal(result.proposals[0].proposal.reason, 'Customer requested a quantity correction');
+      assert.equal(result.proposals[0].requester.user_id, 'waiter');
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE staff_user_id='manager'").get()?.n), 0);
     } finally { f.db.close(); }
   });
 });
