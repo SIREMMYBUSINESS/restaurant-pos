@@ -61,3 +61,14 @@ Record device make/model, Android version, app build SHA, hub version, network t
 ## Not yet validated
 
 This checklist is not evidence that physical devices, LAN discovery, HTTPS certificates, hub replication, or production operations have passed. Execute and record the checklist on the actual selected devices before enabling the workflow in a live restaurant.
+
+## Frontend behaviour covered by automated checks
+
+- KDS correction entries render human-readable ADDED, CANCELLED, EDITED / CORRECTED, and ORDER UPDATED details with staff attribution and timestamp; they do not expose raw JSON snapshots.
+- The KDS refreshes automatically every 15 seconds while visible and refreshes again when connectivity returns or the app resumes. The manual refresh control remains available.
+- Waiter correction reason and owner/manager PIN entry use visible, labelled fields rather than browser prompt dialogs.
+- Same-terminal manager approval/rejection updates the local proposal outbox when the corresponding proposal originated on that terminal, so the waiter view does not continue to show AWAITING MANAGER after a recorded decision.
+- The manager review shows the current order total and explicitly states that the final total and tax are recalculated server-side if approved; approval does not record payment.
+- Initial proposal submission and reconnect retries share the same response classification: permanent 4xx validation failures become BLOCKED; timeout, throttling, and server failures remain retryable.
+
+These are code/test checks, not proof of visual rendering on a particular Android device. Physical-device acceptance below is still required.
