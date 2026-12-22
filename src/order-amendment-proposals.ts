@@ -350,9 +350,9 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
     const result={proposal_id:proposal.id,state:'rejected',rejected_at:now};
     const statements=[
       db.prepare(`UPDATE order_amendment_proposals SET state='rejected',updated_at=?,terminal_reason=?,
-        decided_by_user_id=?,decision_at=?,decision_result_json=?
+        decided_by_user_id=?,decided_by_device_id=?,decision_at=?,decision_result_json=?
         WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager' AND expires_at>?`)
-        .bind(now,body.reason.trim(),auth.actorUserId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,proposalId,now),
+        .bind(now,body.reason.trim(),auth.actorUserId,p.deviceId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,proposalId,now),
       db.prepare(`INSERT INTO audit_events
         (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
         SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (
