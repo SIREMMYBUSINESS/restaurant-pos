@@ -329,6 +329,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,p.outletId,orderId,proposalId)
       .first<{id:string;requester_user_id:string;requester_device_id:string;state:string;expires_at:string}>();
     if(!proposal)return fail(c,404,'proposal not found');
+    if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
     if(proposal.state==='rejected')return c.json({proposal_id:proposal.id,state:'rejected',replayed:true});
     if(proposal.state!=='awaiting_manager')return fail(c,409,`proposal is already ${proposal.state}`);
     const now=new Date().toISOString();
@@ -354,16 +355,22 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         .bind(now,body.reason.trim(),auth.actorUserId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,proposalId,now),
       db.prepare(`INSERT INTO audit_events
         (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
-        VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,proposal.requester_user_id,
+        SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (
+          SELECT 1 FROM order_amendment_proposals WHERE business_id=? AND id=?
+            AND state='rejected' AND decided_by_user_id=? AND decision_at=?
+        )`).bind(crypto.randomUUID(),p.businessId,p.outletId,proposal.requester_user_id,
           'order.amendment.proposal.rejected','order_amendment_proposal',proposal.id,
           JSON.stringify({order_id:orderId,approver_user_id:auth.actorUserId,approver_role:auth.actorRole,
-            reason:body.reason.trim()})),
+            reason:body.reason.trim()}),p.businessId,proposal.id,auth.actorUserId,now),
       db.prepare(`INSERT INTO audit_events
         (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
-        VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,auth.actorUserId,
+        SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (
+          SELECT 1 FROM order_amendment_proposals WHERE business_id=? AND id=?
+            AND state='rejected' AND decided_by_user_id=? AND decision_at=?
+        )`).bind(crypto.randomUUID(),p.businessId,p.outletId,auth.actorUserId,
           'order.amendment.proposal.decision_authorized','order_amendment_proposal',proposal.id,
           JSON.stringify({order_id:orderId,requester_user_id:proposal.requester_user_id,
-            decision:'rejected',reason:body.reason.trim()})),
+            decision:'rejected',reason:body.reason.trim()}),p.businessId,proposal.id,auth.actorUserId,now),
     ];
     const batch=await db.batch(statements);
     if(Number(batch[0]?.meta?.changes??0)!==1)return fail(c,409,'proposal was decided or expired concurrently');
