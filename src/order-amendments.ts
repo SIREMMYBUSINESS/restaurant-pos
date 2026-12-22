@@ -265,11 +265,6 @@ export async function applySavedOrderAmendment(
         outlet.country_code,outlet.market_pack_version,outlet.tax_registration_number,resulting,now,p.businessId,p.outletId,orderId,
         body.expected_revision,p.businessId,orderId,p.businessId,orderId));
     if(proposalApproval){
-      statements.push(db.prepare(`UPDATE order_amendment_proposals
-        SET state='accepted',updated_at=?,terminal_reason=NULL,decided_by_user_id=?,decision_at=?
-        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'
-          AND expires_at>? AND expected_revision=?`)
-        .bind(now,auth.actorUserId,now,p.businessId,p.outletId,orderId,proposalApproval.proposalId,now,body.expected_revision));
       statements.push(db.prepare(`INSERT INTO audit_events
         (id,business_id,outlet_id,actor_user_id,event_type,entity_type,entity_id,metadata_json)
         VALUES (?,?,?,?,?,?,?,?)`).bind(crypto.randomUUID(),p.businessId,p.outletId,
@@ -284,6 +279,16 @@ export async function applySavedOrderAmendment(
           actor_role:auth.actorRole,device_id:p.deviceId,reason:body.reason})));
     const result={order_id:orderId,amendment_id:body.amendment_id,revision:resulting,status:'accepted',
       subtotal_minor:tax.subtotalMinor,tax_minor:tax.taxMinor,total_minor:total,accepted_at:now};
+    let proposalStatementIndex=-1;
+    if(proposalApproval){
+      proposalStatementIndex=statements.length;
+      statements.push(db.prepare(`UPDATE order_amendment_proposals
+        SET state='accepted',updated_at=?,terminal_reason=NULL,decided_by_user_id=?,decision_at=?,decision_result_json=?
+        WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'
+          AND expires_at>? AND expected_revision=?`)
+        .bind(now,auth.actorUserId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,
+          proposalApproval.proposalId,now,body.expected_revision));
+    }
     statements.push(db.prepare(`UPDATE sync_operations SET state='succeeded',result_json=?,completed_at=?
       WHERE business_id=? AND device_id=? AND operation_id=? AND state='processing'`)
       .bind(JSON.stringify(result),now,p.businessId,p.deviceId,body.amendment_id));
@@ -291,7 +296,7 @@ export async function applySavedOrderAmendment(
       const batch=await db.batch(statements);
       const revisionUpdate=batch[revisionStatementIndex];
       if(proposalApproval){
-        const proposalUpdate=batch[revisionStatementIndex+1];
+        const proposalUpdate=batch[proposalStatementIndex];
         if(Number(proposalUpdate?.meta?.changes??0)!==1)return fail(c,409,'proposal was already decided, expired or changed; refresh before retrying');
       }
       if(Number(revisionUpdate?.meta?.changes??0)!==1)return fail(c,409,'order changed concurrently; refresh and retry');
