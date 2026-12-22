@@ -388,8 +388,11 @@ export function mountPosApplication(root: HTMLElement): () => void {
           const control=doc.createElement('input');control.type=group.max_select===1?'radio':'checkbox';control.name='modifier-'+group.id;control.value=option.id;control.checked=pendingModifierIds.has(option.id);
           control.addEventListener('change',()=>{
             if(control.checked){
-              if(selectedInGroup()>=group.max_select){control.checked=false;state.textContent='Choose no more than '+group.max_select+' option(s) for '+group.name+'.';return;}
-              if(group.max_select===1)for(const other of group.options)pendingModifierIds.delete(other.id);
+              if(group.max_select===1){
+                for(const other of group.options)pendingModifierIds.delete(other.id);
+              }else if(selectedInGroup()>=group.max_select){
+                control.checked=false;state.textContent='Choose no more than '+group.max_select+' option(s) for '+group.name+'.';return;
+              }
               pendingModifierIds.add(option.id);
             }else pendingModifierIds.delete(option.id);
             renderModifierPicker();
