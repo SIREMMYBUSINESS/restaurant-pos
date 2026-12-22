@@ -55,7 +55,8 @@ function canAmend(principal:AuthPrincipal){return ['owner','manager','cashier','
 
 async function applySavedOrderAmendment(
   c:Context<AuthEnv>,p:AuthPrincipal,body:ReturnType<typeof normalize>,
-  auth:Extract<Awaited<ReturnType<typeof reauthorizeSavedOrderAmendment>>,{authorized:true}>,
+  auth:Extract<Awaited<ReturnType<typeof reauthorizeSavedOrderAmendment>>,{
+  const db=c.env.DB,orderId=c.req.param('orderId');authorized:true}>,
   proposalApproval?:{proposalId:string;proposalUuid:string;requesterUserId:string},
 ){
     const semantic={order_id:orderId,amendment_id:body.amendment_id,expected_revision:body.expected_revision,reason:body.reason,
