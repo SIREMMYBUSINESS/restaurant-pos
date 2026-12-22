@@ -329,7 +329,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         WHERE business_id=? AND id=? AND state='awaiting_manager'`).bind(now,p.businessId,proposalId).run();
       return fail(c,410,'proposal has expired');
     }
-    if(p.staffUserId===prior.requester_user_id)return fail(c,403,'the requesting staff member cannot approve their own proposal');
+    if(auth.actorUserId===prior.requester_user_id)return fail(c,403,'the requesting staff member cannot approve their own proposal');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
@@ -387,7 +387,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
       .bind(p.businessId,p.outletId,orderId,proposalId)
       .first<{id:string;requester_user_id:string;requester_device_id:string;state:string;expires_at:string;decision_result_json:string|null}>();
     if(!proposal)return fail(c,404,'proposal not found');
-    if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
+    if(auth.actorUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
     if(proposal.state==='rejected'&&proposal.decision_result_json)return c.json({...JSON.parse(proposal.decision_result_json),replayed:true});
     if(proposal.state!=='awaiting_manager')return fail(c,409,`proposal is already ${proposal.state}`);
     const now=new Date().toISOString();
@@ -396,7 +396,7 @@ export function registerOrderAmendmentProposalRoutes(app: Hono<AuthEnv>) {
         WHERE business_id=? AND id=? AND state='awaiting_manager'`).bind(now,p.businessId,proposalId).run();
       return fail(c,410,'proposal has expired');
     }
-    if(p.staffUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
+    if(auth.actorUserId===proposal.requester_user_id)return fail(c,403,'the requesting staff member cannot decide their own proposal');
     const requester=await db.prepare(`SELECT 1 AS active FROM staff_users u
       JOIN staff_outlet_access a ON a.business_id=u.business_id AND a.staff_user_id=u.id AND a.outlet_id=?
       JOIN pos_devices d ON d.business_id=u.business_id AND d.id=? AND d.staff_user_id=u.id AND d.outlet_id=a.outlet_id
