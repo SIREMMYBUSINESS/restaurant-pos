@@ -10,14 +10,23 @@ import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendme
 import { sendClaimedAmendment } from './offline/amendment-sync';
 
 const css = `
-:root{font-family:system-ui,sans-serif;color:#172554;background:#f8fafc}*{box-sizing:border-box}
-.pos{max-width:960px;margin:auto;padding:22px}.pos form,.pos section{display:grid;gap:12px}
-.pos label{display:grid;gap:5px;font-weight:600}.pos input,.pos select,.pos textarea{font:inherit;padding:10px;border:1px solid #94a3b8;border-radius:8px}
-.pos button{font:inherit;padding:10px 14px;border:0;border-radius:8px;background:#172554;color:white;cursor:pointer}
-.pos button:disabled{opacity:.5}.pos-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px}
-.pos-card{background:white;border:1px solid #cbd5e1;border-radius:10px;padding:12px}
-.pos-status{padding:12px;background:#e2e8f0;border-radius:8px}.pos-pending{background:#fffbeb;border:1px solid #f59e0b}
-.pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+:root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
+*{box-sizing:border-box}html{min-width:320px;background:#f3f6fb}body{margin:0;min-width:320px;min-height:100vh;background:linear-gradient(180deg,#edf4f7 0,#f6f8fb 260px,#f3f6fb 100%)}button,input,select,textarea{font:inherit}button{touch-action:manipulation}
+#pos-root{min-height:100vh;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}.pos{width:min(100%,1440px);margin:0 auto;padding:clamp(16px,3vw,36px)}
+.pos>h1{margin:0 0 22px;padding:18px 22px;border-radius:18px;background:linear-gradient(115deg,#123b53,#147d72);color:#fff;font-size:clamp(1.35rem,3vw,1.85rem);letter-spacing:-.035em;box-shadow:0 12px 30px #123b531c}
+.pos form,.pos section{display:grid;gap:14px;min-width:0}.pos h2{margin:4px 0 2px;font-size:clamp(1.12rem,2.2vw,1.4rem);letter-spacing:-.025em;color:var(--ink)}.pos h3{margin:0 0 8px;font-size:1.02rem;color:var(--ink)}.pos p{line-height:1.5}
+.pos label{display:grid;gap:7px;font-size:.9rem;font-weight:650;color:#334155}.pos input,.pos select,.pos textarea{width:100%;min-width:0;min-height:46px;padding:11px 13px;border:1px solid #cbd5e1;border-radius:11px;background:#fff;color:var(--ink);outline:none;transition:border-color .15s,box-shadow .15s}.pos textarea{min-height:84px;resize:vertical}
+.pos input:focus-visible,.pos select:focus-visible,.pos textarea:focus-visible{border-color:var(--brand);box-shadow:0 0 0 3px #147d7226}
+.pos button{min-height:46px;padding:11px 16px;border:1px solid var(--brand);border-radius:11px;background:var(--brand);color:#fff;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,transform .15s,box-shadow .15s}.pos button:hover:not(:disabled){background:var(--brand-dark);border-color:var(--brand-dark);box-shadow:0 5px 14px #147d7226}.pos button:active:not(:disabled){transform:translateY(1px)}.pos button:focus-visible{outline:3px solid #147d7255;outline-offset:2px}.pos button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
+.pos-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;align-items:stretch}.pos-card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:0 3px 12px #1e293b08}.pos-card p{margin:7px 0}
+.pos button.pos-card,.pos button.pos-menu-item{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;min-height:94px;padding:16px;text-align:left;background:#fff;color:var(--ink);border-color:var(--line);white-space:normal}.pos button.pos-card:hover:not(:disabled),.pos button.pos-menu-item:hover:not(:disabled){background:#f1f8f7;border-color:#91c6bd;color:#123b53}.pos-menu-item strong{font-size:1rem}.pos-menu-item small{color:var(--muted);font-weight:600}
+.pos-status{margin:0;padding:12px 14px;border:1px solid #d7e1eb;border-radius:12px;background:#f1f5f9;color:#334155;font-size:.92rem;line-height:1.5;overflow-wrap:anywhere}.pos-pending{background:var(--warning);border:1px solid var(--warning-line);color:#754b00}
+.pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.pos-topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:#fff}.pos-topbar p{margin:0;font-weight:700;color:#334155}.pos-workspace{gap:18px!important}
+.pos-order-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.pos-order-fields label{min-width:0}.pos-menu-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr))}
+.pos-cart{gap:12px!important}.pos-cart-line{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px;padding:11px 0;border-bottom:1px solid #edf1f5}.pos-cart-line:last-of-type{border-bottom:0}.pos-cart-name{font-weight:650;overflow-wrap:anywhere}.pos-cart-controls{display:flex;align-items:center;gap:6px}.pos-cart-controls button{min-width:42px;min-height:42px;padding:7px 11px}.pos-cart-controls .pos-remove{background:#fff;color:var(--danger);border-color:#efcaca}
+.pos-kds-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));align-items:start}.pos-kds-ticket{border-top:4px solid var(--brand)}.pos-kds-ticket>h3{font-size:1.1rem}.pos-correction{white-space:pre-wrap;border-left:4px solid #d99a28;background:#fff8e9}.pos-empty{color:var(--muted);font-style:italic}
+@media(max-width:760px){.pos{padding:14px}.pos>h1{margin-bottom:16px;padding:16px;border-radius:14px}.pos-order-fields{grid-template-columns:1fr}.pos-grid,.pos-menu-grid,.pos-kds-grid{grid-template-columns:1fr}.pos-card{padding:14px}.pos-topbar{align-items:flex-start}.pos-topbar button{width:100%}.pos-cart-line{grid-template-columns:minmax(0,1fr) auto}.pos-cart-controls button{min-width:44px;min-height:44px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 `;
 
 type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
@@ -29,11 +38,13 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const doc=root.ownerDocument;
   const style=doc.createElement('style'); style.textContent=css;
   const app=doc.createElement('main'); app.className='pos';
-  const heading=doc.createElement('h1'); heading.textContent='Restaurant POS';
+  const heading=doc.createElement('h1'); heading.textContent='Restaurant POS'; heading.className='pos-brand';
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined;
+  let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
+  let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
   const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
@@ -116,8 +127,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
   };
   const renderOrders=()=>{
     if(!session||!host)return;
-    const panel=doc.createElement('section');
-    const top=doc.createElement('div');top.className='pos-row';
+    const panel=doc.createElement('section');panel.className='pos-workspace';
+    const top=doc.createElement('div');top.className='pos-topbar';
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
@@ -126,9 +137,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
       session=undefined;cart.clear();renderLogin();
     });
     top.append(who,logout);panel.append(top);
-    const state=status(panel,'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.');
+    const state=status(panel,orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
     if(session.role==='kitchen'){
-      const list=doc.createElement('div');list.className='pos-grid';
+      const list=doc.createElement('div');list.className='pos-grid pos-kds-grid';
       const refresh=async()=>{
         list.replaceChildren();
         const token=await pairing!.credential(paired!.deviceId);
@@ -138,7 +149,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           let localAvailable=true;
           const tickets=await transport.list().catch(error=>{localAvailable=false;status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
           for(const ticket of tickets){
-            const card=doc.createElement('article');card.className='pos-card';
+            const card=doc.createElement('article');card.className='pos-card pos-kds-ticket';
             const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
             for(const line of ticket.order.lines){const p=doc.createElement('p');p.textContent=line.quantity+' × '+line.name;card.append(p);}
             const next:KitchenStatus|null=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
@@ -180,7 +191,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
                 (before?'\nBefore: '+before:'')+(after?'\nAfter: '+after:'');
             };
             for(const ticket of cloudTickets){
-              const card=doc.createElement('article');card.className='pos-card';
+              const card=doc.createElement('article');card.className='pos-card pos-kds-ticket';
               const title=doc.createElement('h3');
               title.textContent=ticket.order.number+' · '+ticket.station.toUpperCase()+' · '+ticket.status.toUpperCase();
               card.append(title);
@@ -198,7 +209,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
                 const section=doc.createElement('section');
                 const heading=doc.createElement('strong');heading.textContent='Corrections';section.append(heading);
                 for(const event of corrections){
-                  const entry=doc.createElement('p');entry.className='pos-status';
+                  const entry=doc.createElement('p');entry.className='pos-status pos-correction';
                   entry.textContent=correctionText(event);section.append(entry);
                 }
                 card.append(section);
@@ -218,18 +229,41 @@ export function mountPosApplication(root: HTMLElement): () => void {
     panel.append(Object.assign(doc.createElement('h2'),{textContent:'Create order'}));
     const orderType=doc.createElement('select');
     for(const value of ['takeaway','dine_in','delivery']){const option=doc.createElement('option');option.value=value;option.textContent=value.replace('_',' ');orderType.append(option);}
-    const table=doc.createElement('input');table.placeholder='Dining table ID (required for dine-in)';
-    const notes=doc.createElement('textarea');notes.placeholder='Order notes';panel.append(orderType,table,notes);
-    const menuPanel=doc.createElement('div');menuPanel.className='pos-grid';
+    orderType.value=draftOrderType;
+    const table=doc.createElement('input');table.placeholder='Dining table ID';table.setAttribute('aria-label','Dining table ID');table.value=draftTable;
+    const notes=doc.createElement('textarea');notes.placeholder='Order notes';notes.setAttribute('aria-label','Order notes');notes.value=draftNotes;
+    orderType.addEventListener('change',()=>{draftOrderType=orderType.value as SavedOrder['order_type'];});
+    table.addEventListener('input',()=>{draftTable=table.value;});
+    notes.addEventListener('input',()=>{draftNotes=notes.value;});
+    const fields=doc.createElement('div');fields.className='pos-order-fields';
+    for(const [labelText,control] of [['Order type',orderType],['Table',table],['Order notes',notes]] as const){const label=doc.createElement('label');label.textContent=labelText;label.append(control);fields.append(label);}
+    panel.append(fields);
+    const menuPanel=doc.createElement('div');menuPanel.className='pos-grid pos-menu-grid';
     for(const item of menu){
-      const button=doc.createElement('button');button.className='pos-card';
-      button.textContent=item.name+' · '+(item.price_minor/100).toFixed(2)+' · Add';
-      button.addEventListener('click',()=>{cart.set(item.id,(cart.get(item.id)||0)+1);renderOrders();});menuPanel.append(button);
+      const button=doc.createElement('button');button.className='pos-card pos-menu-item';
+      const name=doc.createElement('strong');name.textContent=item.name;
+      const price=doc.createElement('small');price.textContent=(item.price_minor/100).toFixed(2)+' · Add to order';
+      button.append(name,price);button.setAttribute('aria-label','Add '+item.name+' to order');
+      button.addEventListener('click',()=>{const quantity=cart.get(item.id)||0;if(quantity>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};}else{cart.set(item.id,quantity+1);orderNotice=undefined;}renderOrders();});menuPanel.append(button);
     }
     panel.append(menuPanel);
-    const cartPanel=doc.createElement('section');cartPanel.className='pos-card';
+    const cartPanel=doc.createElement('section');cartPanel.className='pos-card pos-cart';
     cartPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Order items'}));
-    for(const [id,quantity] of cart){const item=menu.find(row=>row.id===id);if(item)status(cartPanel,quantity+' × '+item.name);}
+    if(!cart.size)status(cartPanel,'Your order is empty. Add items from the menu to get started.');
+    for(const [id,quantity] of cart){
+      const item=menu.find(row=>row.id===id);if(!item)continue;
+      const row=doc.createElement('div');row.className='pos-cart-line';
+      const name=doc.createElement('span');name.className='pos-cart-name';name.textContent=item.name+' · '+(item.price_minor/100).toFixed(2);
+      const controls=doc.createElement('div');controls.className='pos-cart-controls';
+      const minus=doc.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');
+      minus.addEventListener('click',()=>{const next=(cart.get(id)||0)-1;if(next<=0)cart.delete(id);else cart.set(id,next);orderNotice=undefined;renderOrders();});
+      const count=doc.createElement('span');count.textContent=String(quantity);count.setAttribute('aria-label','Quantity '+quantity);
+      const plus=doc.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');
+      plus.addEventListener('click',()=>{const current=cart.get(id)||0;if(current>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};}else{cart.set(id,current+1);orderNotice=undefined;}renderOrders();});
+      const remove=doc.createElement('button');remove.type='button';remove.className='pos-remove';remove.textContent='Remove';
+      remove.addEventListener('click',()=>{cart.delete(id);orderNotice=undefined;renderOrders();});
+      controls.append(minus,count,plus,remove);row.append(name,controls);cartPanel.append(row);
+    }
     const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=cart.size===0;
     save.addEventListener('click',async()=>{
       save.disabled=true;
@@ -249,9 +283,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
           lines:lines.map(line=>({item_id:line.item_id,quantity:line.quantity})),
           local_kitchen_order:localOrder,
         });
-        if(result.state==='succeeded')state.textContent='Cloud accepted. Order is now a sale; no payment has been recorded.';
-        else{state.textContent='PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.';state.classList.add('pos-pending');}
-        cart.clear();renderOrders();
+        if(result.state==='succeeded')orderNotice={message:'Cloud accepted. Order is now a sale; no payment has been recorded.',pending:false};
+        else orderNotice={message:'PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.',pending:true};
+        cart.clear();draftOrderType='takeaway';draftTable='';draftNotes='';renderOrders();
       }catch(error){state.textContent=error instanceof Error?error.message:'Could not save order.';}
       finally{save.disabled=false;}
     });
@@ -270,7 +304,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const queue=doc.createElement('div');queue.className='pos-card';
       queue.append(Object.assign(doc.createElement('h3'),{textContent:'Correction sync status'}));
       for(const row of rows){
-        const entry=doc.createElement('p');entry.className='pos-status';
+        const entry=doc.createElement('p');entry.className='pos-status pos-correction';
         entry.textContent=row.amendment.order_id+' · '+row.state.toUpperCase()+(row.lastError?' · '+row.lastError:'');
         queue.append(entry);
       }
