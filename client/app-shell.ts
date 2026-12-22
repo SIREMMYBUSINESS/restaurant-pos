@@ -10,6 +10,7 @@ import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendme
 import { sendClaimedAmendment } from './offline/amendment-sync';
 import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
 import { ProposalReconnectSync, flushPendingProposals } from './offline/proposal-sync';
+import { isValidStaffPin, hasMatchingApprovalRevision } from './manager-approval-guards';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -445,11 +446,15 @@ export function mountPosApplication(root: HTMLElement): () => void {
         status(card,'Requested by '+item.requester.display_name+' · '+item.requester.user_id+' · expires '+new Date(item.expires_at).toLocaleString());
         status(card,'Reason: '+item.proposal.reason);
         const before=currentSavedOrders.find(order=>order.id===item.order_id);
+        const beforeMatchesRevision=hasMatchingApprovalRevision(item.expected_revision,before?.revision_number);
         const beforePanel=doc.createElement('div');beforePanel.className='pos-card';
         beforePanel.append(Object.assign(doc.createElement('strong'),{textContent:'Before'}));
         if(before){
-          status(beforePanel,before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
-          for(const line of before.lines)status(beforePanel,line.quantity+' × '+line.item_name_snapshot+' · '+(line.notes??'No prep note'));
+          status(beforePanel,'Current revision '+before.revision_number+' · '+(beforeMatchesRevision?'matches proposal revision':'does not match proposal revision')+' · '+before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
+          for(const line of before.lines){
+            const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
+            status(beforePanel,line.quantity+' × '+line.item_name_snapshot+(modifiers.length?' · '+modifiers.join(', '):'')+' · '+(line.notes??'No prep note'));
+          }
         }else status(beforePanel,'Current order lines unavailable; refresh saved orders before approving.');
         const afterPanel=doc.createElement('div');afterPanel.className='pos-card';
         afterPanel.append(Object.assign(doc.createElement('strong'),{textContent:'After (proposed)'}));
@@ -465,7 +470,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
         const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pin.autocomplete='off';pin.setAttribute('aria-label','Fresh manager PIN for this decision');pinLabel.append(pin);
         const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
         const rejection=doc.createElement('textarea');rejectionLabel.append(rejection);
-        const approve=doc.createElement('button');approve.textContent='Approve correction';
+        const approve=doc.createElement('button');approve.textContent='Approve correction';approve.disabled=!beforeMatchesRevision;
+        if(!beforeMatchesRevision)status(actions,'Approval is disabled until the current order is loaded at the proposal revision. Reload the queue after refreshing saved orders.');
         const reject=doc.createElement('button');reject.textContent='Reject proposal';reject.className='pos-remove';
         const decide=async(decision:'approve'|'reject')=>{
           const freshPin=pin.value;pin.value='';
@@ -493,7 +499,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     managerForm.addEventListener('submit',async event=>{
       event.preventDefault();loadQueue.disabled=true;
       const pin=managerPin.value;managerPin.value='';
-      if(!/^\\d{6,12}$/.test(pin)){managerStatus.textContent='A valid 6–12 digit manager PIN is required.';loadQueue.disabled=false;return;}
+      if(!isValidStaffPin(pin)){managerStatus.textContent='A valid 6–12 digit manager PIN is required.';loadQueue.disabled=false;return;}
       try{
         const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/amendment-proposals/manager-queue',{
           method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
@@ -627,7 +633,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
             return;
           }
           const pin=doc.defaultView?.prompt('Enter your existing owner/manager PIN (6–12 digits).')??'';
-          if(!/^\\d{6,12}$/.test(pin))throw new Error('A valid owner/manager PIN is required.');
+          if(!isValidStaffPin(pin))throw new Error('A valid owner/manager PIN is required.');
           const authorizer:CorrectionAuthorizer={async authorize(){return {actor:{staff_user_id:session!.staffId,role:session!.role as 'owner'|'manager'},
             verified_offline:false,authorized_at:new Date().toISOString()};}};
           const amendment=await authorizeOrderCorrection({orderId:order.id,expectedRevision:order.revision_number,
