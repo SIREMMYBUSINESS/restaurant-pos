@@ -24,7 +24,18 @@ if (!isLoopback(host) && !isIP(host) && !/^[a-z0-9.-]+$/i.test(host)) throw new 
 
 await mkdir(dirname(databasePath), { recursive: true });
 const repository = new SqliteLocalKitchenRepository(databasePath);
-const pairing = new HubPairingService(databasePath);
+const cloudApiBaseUrl = process.env.POS_API_BASE_URL?.trim();
+const businessSlug = process.env.POS_BUSINESS_SLUG?.trim().toLowerCase();
+if (!!cloudApiBaseUrl !== !!businessSlug) {
+  throw new Error('POS_API_BASE_URL and POS_BUSINESS_SLUG must be configured together');
+}
+const pairing = new HubPairingService(
+  databasePath,
+  Date.now,
+  undefined,
+  undefined,
+  cloudApiBaseUrl && businessSlug ? { apiBaseUrl: cloudApiBaseUrl, businessSlug } : undefined,
+);
 const service = new LocalKitchenHubService(repository);
 let tls: { key: Buffer; cert: Buffer } | undefined;
 
