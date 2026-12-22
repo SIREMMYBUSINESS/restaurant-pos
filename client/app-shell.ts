@@ -507,6 +507,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         });
         const result=await response.json() as {proposals?:Parameters<typeof renderManagerQueue>[0];error?:string};
         if(!response.ok)throw new Error(result.error??'Could not load manager queue ('+response.status+').');
+        currentSavedOrders=[];
         const orderResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
         if(orderResponse.ok){const orderData=await orderResponse.json() as {orders?:SavedOrder[]};currentSavedOrders=Array.isArray(orderData.orders)?orderData.orders:[];}
         renderManagerQueue(Array.isArray(result.proposals)?result.proposals:[]);
