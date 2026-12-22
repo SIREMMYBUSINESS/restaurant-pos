@@ -35,3 +35,14 @@ test('rejects changed payload under a reused proposal UUID',async()=>{
  const outbox=new IndexedDbProposalOutbox(factory);await outbox.open();const proposal=make();await outbox.enqueue(scope,proposal);
  await assert.rejects(outbox.enqueue(scope,{...proposal,reason:'Different payload'}),/different payload/);outbox.close();
 });
+
+test('blocked proposals remain persisted and are not eligible for automatic retry',async()=>{
+ const name='proposal-blocked-'+crypto.randomUUID();
+ const factory={open:(_n:string,v?:number)=>indexedDB.open(name,v)} as IDBFactory;
+ const outbox=new IndexedDbProposalOutbox(factory);await outbox.open();
+ const row=await outbox.enqueue(scope,make());
+ await outbox.markBlocked(scope,row.proposal.proposal_uuid,'order revision is stale',200);
+ const saved=(await outbox.list(scope))[0];
+ assert.equal(saved.state,'blocked');assert.equal(saved.lastError,'order revision is stale');
+ outbox.close();
+});

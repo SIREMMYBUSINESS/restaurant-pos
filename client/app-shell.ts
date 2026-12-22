@@ -9,6 +9,7 @@ import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, t
 import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
 import { sendClaimedAmendment } from './offline/amendment-sync';
 import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
+import { ProposalReconnectSync, flushPendingProposals } from './offline/proposal-sync';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -43,12 +44,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
-  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined;
+  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
-  const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -327,11 +328,16 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const proposalScope:ProposalScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
     const proposalPanel=doc.createElement('section');proposalPanel.className='pos-card';
     proposalPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Waiter correction proposals'}));
-    const proposalStatus=status(proposalPanel,'Proposals stay local as PENDING SYNC until the server accepts submission. No PIN is stored.');
+    const proposalStatus=status(proposalPanel,'PENDING SYNC proposals retry automatically when this terminal reconnects. Server validation errors pause for review. No PIN is stored.');
     const proposalRows=doc.createElement('div');proposalRows.className='pos-grid';proposalPanel.append(proposalRows);
+    const sendingProposals=new Set<string>();
     const sendProposal=async(row:ProposalRecord)=>{
+      const proposalId=row.proposal.proposal_uuid;
+      if(sendingProposals.has(proposalId)||disposed)return;
+      sendingProposals.add(proposalId);
+      let response:Response|undefined;
       try{
-        const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
+        response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
           method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
           body:JSON.stringify(row.proposal),cache:'no-store',
         });
@@ -339,15 +345,22 @@ export function mountPosApplication(root: HTMLElement): () => void {
         if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
         const state=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
           result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
-        await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{
+        await proposalOutbox!.markServerState(proposalScope,proposalId,{
           state,serverProposalId:result.proposal_id??row.serverProposalId,expiresAt:result.expires_at,
         });
         proposalStatus.textContent=state==='awaiting_manager'?'AWAITING MANAGER — proposal is on the server and ready for review.':
           'Proposal status: '+state.toUpperCase()+'.';
       }catch(error){
-        await proposalOutbox!.markPendingSync(proposalScope,row.proposal.proposal_uuid,error instanceof Error?error.message:'network error');
-        proposalStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal could not be sent.');
-      }
+        const message=error instanceof Error?error.message:'network error';
+        const terminalClientError=!!response&&response.status>=400&&response.status<500&&![408,425,429].includes(response.status);
+        if(terminalClientError){
+          await proposalOutbox!.markBlocked(proposalScope,proposalId,message);
+          proposalStatus.textContent='BLOCKED — the server rejected this proposal. Refresh the order and prepare a new proposal; it will not be retried automatically.';
+        }else{
+          await proposalOutbox!.markPendingSync(proposalScope,proposalId,message);
+          proposalStatus.textContent='PENDING SYNC — '+message+'. It will retry when this terminal reconnects.';
+        }
+      }finally{sendingProposals.delete(proposalId);}
       await renderProposalOutbox();
     };
     const renderProposalOutbox=async()=>{
@@ -358,6 +371,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         const card=doc.createElement('article');card.className='pos-card';
         card.append(Object.assign(doc.createElement('strong'),{textContent:row.proposal.order_id+' · '+row.state.replace('_',' ').toUpperCase()}));
         status(card,'Reason: '+row.proposal.reason+(row.expiresAt?' · Expires '+new Date(row.expiresAt).toLocaleString():'')+(row.lastError?' · '+row.lastError:''));
+        if(row.state==='blocked')status(card,'BLOCKED — server validation needs attention. Refresh the saved order and submit a new proposal; this payload is not auto-retried.');
         if(row.state==='pending_sync'||row.state==='draft'){
           const retry=doc.createElement('button');retry.textContent='Retry proposal submission';
           retry.addEventListener('click',()=>void sendProposal(row));card.append(retry);
@@ -399,6 +413,14 @@ export function mountPosApplication(root: HTMLElement): () => void {
         proposalRows.append(card);
       }
     };
+    const reconnectTarget=doc.defaultView;
+    if(reconnectTarget){
+      proposalReconnectSync=new ProposalReconnectSync(reconnectTarget,async()=>{
+        if(disposed||!proposalOutbox)return;
+        await flushPendingProposals(proposalOutbox,proposalScope,sendProposal);
+      });
+      proposalReconnectSync.start();
+    }
     const managerPanel=doc.createElement('section');managerPanel.className='pos-card';
     managerPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Manager approval queue'}));
     const managerStatus=status(managerPanel,'A waiter or cashier keeps this terminal session active. A manager enters their own ID and fresh PIN to review proposals.');
@@ -406,7 +428,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const managerIdLabel=doc.createElement('label');managerIdLabel.textContent='Manager / owner staff ID';
     const managerId=doc.createElement('input');managerId.required=true;managerIdLabel.append(managerId);
     const managerPinLabel=doc.createElement('label');managerPinLabel.textContent='Manager PIN (6–12 digits)';
-    const managerPin=doc.createElement('input');managerPin.type='password';managerPin.inputMode='numeric';managerPin.minLength=6;managerPin.maxLength=12;managerPin.required=true;managerPinLabel.append(managerPin);
+    const managerPin=doc.createElement('input');managerPin.type='password';managerPin.inputMode='numeric';managerPin.minLength=6;managerPin.maxLength=12;managerPin.autocomplete='off';managerPin.setAttribute('aria-label','Fresh manager PIN, 6 to 12 digits');managerPin.required=true;managerPinLabel.append(managerPin);
     const loadQueue=doc.createElement('button');loadQueue.textContent='Load approval queue';managerForm.append(managerIdLabel,managerPinLabel,loadQueue);
     managerPanel.append(managerForm);
     const managerQueue=doc.createElement('div');managerQueue.className='pos-grid';managerPanel.append(managerQueue);
@@ -440,7 +462,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
         card.append(beforePanel,afterPanel);
         const actions=doc.createElement('div');actions.className='pos-card';
         const pinLabel=doc.createElement('label');pinLabel.textContent='Fresh manager PIN';
-        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pinLabel.append(pin);
+        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pin.autocomplete='off';pin.setAttribute('aria-label','Fresh manager PIN for this decision');pinLabel.append(pin);
         const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
         const rejection=doc.createElement('textarea');rejectionLabel.append(rejection);
         const approve=doc.createElement('button');approve.textContent='Approve correction';
