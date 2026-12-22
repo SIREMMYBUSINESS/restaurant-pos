@@ -48,10 +48,15 @@ export function mountPosApplication(root: HTMLElement): () => void {
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
+  let kitchenRefreshTimer:number|undefined,kitchenResumeHandler:(()=>void)|undefined;
+  const stopKitchenRefresh=()=>{
+    if(kitchenRefreshTimer!==undefined){doc.defaultView?.clearInterval(kitchenRefreshTimer);kitchenRefreshTimer=undefined;}
+    if(kitchenResumeHandler){doc.defaultView?.removeEventListener('online',kitchenResumeHandler);doc.defaultView?.removeEventListener('pageshow',kitchenResumeHandler);doc.removeEventListener('visibilitychange',kitchenResumeHandler);kitchenResumeHandler=undefined;}
+  };
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
-  const cleanup=()=>{disposed=true;proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -138,7 +143,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const who=doc.createElement('p');who.textContent=session.displayName+' · '+session.role;
     const logout=doc.createElement('button');logout.textContent='End session';
     logout.addEventListener('click',async()=>{
-      const token=session?.token;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
+      const token=session?.token;stopKitchenRefresh();host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
       session=undefined;cart.clear();renderLogin();
     });
@@ -146,12 +151,16 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const state=status(panel,orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
     if(session.role==='kitchen'){
       const list=doc.createElement('div');list.className='pos-grid pos-kds-grid';
+      let refreshing=false;
       const refresh=async()=>{
-        list.replaceChildren();
-        const token=await pairing!.credential(paired!.deviceId);
-        if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
-        const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+        if(refreshing||disposed)return;
+        refreshing=true;
         try{
+          list.replaceChildren();
+          const token=await pairing!.credential(paired!.deviceId);
+          if(!token){status(list,'Local hub credential expired. Pair this device again.');return;}
+          const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+          try{
           let localAvailable=true;
           const tickets=await transport.list().catch(error=>{localAvailable=false;status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
           for(const ticket of tickets){
@@ -221,10 +230,17 @@ export function mountPosApplication(root: HTMLElement): () => void {
             }
             if(!cloudTickets.length)status(list,'No accepted cloud kitchen tickets.');
           }catch(error){status(list,error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets.');}
-        }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
+          }catch(error){status(list,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
+        }finally{refreshing=false;}
       };
       const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
-      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button,list);content.replaceChildren(panel);void refresh();return;
+      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button,list);content.replaceChildren(panel);
+      kitchenResumeHandler=()=>{if(doc.visibilityState==='visible')void refresh();};
+      doc.defaultView?.addEventListener('online',kitchenResumeHandler);
+      doc.defaultView?.addEventListener('pageshow',kitchenResumeHandler);
+      doc.addEventListener('visibilitychange',kitchenResumeHandler);
+      kitchenRefreshTimer=doc.defaultView?.setInterval(()=>{if(doc.visibilityState==='visible')void refresh();},15000);
+      void refresh();return;
     }
     if(!['waiter','owner','manager','cashier'].includes(session.role)){
       status(panel,'This staff role cannot create orders.');content.replaceChildren(panel);return;
