@@ -95,7 +95,9 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       assert.deepEqual({...amendment}, { actor_user_id: 'manager', actor_role: 'manager' });
       const original = f.db.raw.prepare("SELECT quantity,item_name_snapshot FROM kitchen_ticket_lines WHERE ticket_id='ticket'").get() as {quantity:number;item_name_snapshot:string};
       assert.deepEqual({...original}, { quantity: 2, item_name_snapshot: 'Jollof Rice' });
-      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM kitchen_amendment_events WHERE order_id='order'").get()?.n), 1);
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM kitchen_amendment_events WHERE order_id='order'").get()?.n), 2);
+      const eventKinds = f.db.raw.prepare("SELECT event_kind FROM kitchen_amendment_events WHERE order_id='order' ORDER BY event_index").all() as Array<{event_kind:string}>;
+      assert.deepEqual(eventKinds.map(event => event.event_kind), ['quantity_changed','line_note_changed']);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='order.amendment.proposal.approved'").get()?.n), 1);
       const replay = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
       assert.equal(replay.status, 200);
