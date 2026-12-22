@@ -90,11 +90,11 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       assert.equal(proposal.decided_by_user_id, 'manager');
       assert.equal(JSON.parse(proposal.decision_result_json).revision, 2);
       const order = f.db.raw.prepare("SELECT revision_number,total_minor FROM orders WHERE id='order'").get() as {revision_number:number;total_minor:number};
-      assert.deepEqual(order, { revision_number: 2, total_minor: 1500 });
+      assert.deepEqual({...order}, { revision_number: 2, total_minor: 1500 });
       const amendment = f.db.raw.prepare("SELECT actor_user_id,actor_role FROM order_amendments WHERE order_id='order'").get() as {actor_user_id:string;actor_role:string};
-      assert.deepEqual(amendment, { actor_user_id: 'manager', actor_role: 'manager' });
+      assert.deepEqual({...amendment}, { actor_user_id: 'manager', actor_role: 'manager' });
       const original = f.db.raw.prepare("SELECT quantity,item_name_snapshot FROM kitchen_ticket_lines WHERE ticket_id='ticket'").get() as {quantity:number;item_name_snapshot:string};
-      assert.deepEqual(original, { quantity: 2, item_name_snapshot: 'Jollof Rice' });
+      assert.deepEqual({...original}, { quantity: 2, item_name_snapshot: 'Jollof Rice' });
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM kitchen_amendment_events WHERE order_id='order'").get()?.n), 1);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM audit_events WHERE event_type='order.amendment.proposal.approved'").get()?.n), 1);
       const replay = await request(f, MANAGER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { pin: '481592' });
@@ -113,9 +113,9 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       assert.equal(response.status, 200);
       assert.equal((await response.json() as {state:string}).state, 'rejected');
       const proposal = f.db.raw.prepare("SELECT state,decided_by_user_id,terminal_reason FROM order_amendment_proposals WHERE id=?").get(proposal_id) as {state:string;decided_by_user_id:string;terminal_reason:string};
-      assert.deepEqual(proposal, { state: 'rejected', decided_by_user_id: 'manager', terminal_reason: 'Kitchen cannot fulfil this change' });
+      assert.deepEqual({...proposal}, { state: 'rejected', decided_by_user_id: 'manager', terminal_reason: 'Kitchen cannot fulfil this change' });
       const order = f.db.raw.prepare("SELECT revision_number,total_minor FROM orders WHERE id='order'").get() as {revision_number:number;total_minor:number};
-      assert.deepEqual(order, { revision_number: 1, total_minor: 1000 });
+      assert.deepEqual({...order}, { revision_number: 1, total_minor: 1000 });
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
     } finally { f.db.close(); }
   });
