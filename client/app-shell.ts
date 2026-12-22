@@ -169,37 +169,45 @@ export function mountPosApplication(root: HTMLElement): () => void {
         if(refreshing||disposed)return;
         refreshing=true;
         const nextList=doc.createElement('div');nextList.className=list.className;
-        let shouldCommit=true;
         try{
-          const token=await pairing!.credential(paired!.deviceId);
-          if(!token){shouldCommit=false;state.textContent='Local hub credential expired. Pair this device again.';return;}
-          const transport=new FetchLocalKitchenTransport(hubUrl,()=>token.token);
+          let localTickets:Awaited<ReturnType<FetchLocalKitchenTransport['list']>>=[];
+          let localNotice='';
+          let cloudTickets:Array<{
+            id:string;station:string;status:string;order:{number:string;type:string;table_name:string|null;
+              corrections?:Array<Record<string,unknown>>};
+            lines:Array<{item_name:string;quantity:number;notes:string|null;modifiers:Array<{name:string;price_delta_minor:number}>}>;
+            corrections?:Array<Record<string,unknown>>;
+          }>=[];
+          let cloudNotice='';
+          const credential=await pairing!.credential(paired!.deviceId).catch(error=>{localNotice=error instanceof Error?error.message:'Unable to read local hub credential.';return null;});
+          if(credential?.token){
+            try{
+              const transport=new FetchLocalKitchenTransport(hubUrl,()=>credential.token);
+              localTickets=await transport.list();
+              for(const ticket of localTickets){
+                const card=doc.createElement('article');card.className='pos-card pos-kds-ticket';
+                const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
+                for(const line of ticket.order.lines){const p=doc.createElement('p');p.textContent=line.quantity+' × '+line.name;card.append(p);}
+                const next:KitchenStatus|null=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
+                if(next){
+                  const action=doc.createElement('button');action.textContent=next==='preparing'?'Start preparing':next==='ready'?'Mark ready':'Mark served';
+                  action.addEventListener('click',async()=>{
+                    action.disabled=true;
+                    try{
+                      const event={eventId:crypto.randomUUID(),localTicketId:ticket.localTicketId,expectedVersion:ticket.version,status:next,deviceId:paired!.deviceId,createdAt:Date.now()};
+                      await transport.transition(event);await refresh();
+                    }catch(error){state.textContent=error instanceof Error?error.message:'Kitchen status update failed.';}
+                    finally{action.disabled=false;}
+                  });card.append(action);
+                }
+                nextList.append(card);
+              }
+              if(!localTickets.length)status(nextList,'No local kitchen tickets yet.');
+            }catch(error){localNotice=error instanceof Error?error.message:'Unable to load local kitchen tickets.';}
+          }else if(!localNotice){localNotice='Local hub credential expired. Pair this device again.';}
+
           try{
-          let localAvailable=true;
-          const tickets=await transport.list().catch(error=>{localAvailable=false;status(nextList,error instanceof Error?error.message:'Unable to load local kitchen tickets.');return [];});
-          for(const ticket of tickets){
-            const card=doc.createElement('article');card.className='pos-card pos-kds-ticket';
-            const title=doc.createElement('h3');title.textContent=ticket.order.orderType.replace('_',' ')+' · '+ticket.status.toUpperCase();card.append(title);
-            for(const line of ticket.order.lines){const p=doc.createElement('p');p.textContent=line.quantity+' × '+line.name;card.append(p);}
-            const next:KitchenStatus|null=ticket.status==='queued'?'preparing':ticket.status==='preparing'?'ready':ticket.status==='ready'?'served':null;
-            if(next){
-              const action=doc.createElement('button');action.textContent=next==='preparing'?'Start preparing':next==='ready'?'Mark ready':'Mark served';
-              action.addEventListener('click',async()=>{
-                action.disabled=true;
-                try{
-                  const event={eventId:crypto.randomUUID(),localTicketId:ticket.localTicketId,expectedVersion:ticket.version,status:next,deviceId:paired!.deviceId,createdAt:Date.now()};
-                  await transport.transition(event);await refresh();
-                }catch(error){state.textContent=error instanceof Error?error.message:'Kitchen status update failed.';}
-                finally{action.disabled=false;}
-              });card.append(action);
-            }
-            nextList.append(card);
-          }
-          if(localAvailable&&!tickets.length)status(nextList,'No local kitchen tickets yet.');
-          // Cloud KDS is authoritative for accepted orders. Render its immutable
-          // original lines and append-only correction feed alongside local drafts.
-          try{
-            const cloudResponse=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
+            const cloudResponse=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/kds/tickets?status=queued,preparing,ready',{
               headers:{authorization:'Bearer '+session!.token},cache:'no-store'
             });
             if(!cloudResponse.ok)throw new Error('Cloud KDS request failed ('+cloudResponse.status+').');
@@ -209,11 +217,11 @@ export function mountPosApplication(root: HTMLElement): () => void {
               lines:Array<{item_name:string;quantity:number;notes:string|null;modifiers:Array<{name:string;price_delta_minor:number}>}>;
               corrections?:Array<Record<string,unknown>>;
             }>};
-            const cloudTickets=Array.isArray(cloudData.tickets)?cloudData.tickets:[];
+            cloudTickets=Array.isArray(cloudData.tickets)?cloudData.tickets:[];
             const heading=doc.createElement('h3');heading.textContent='Accepted cloud orders';nextList.append(heading);
             const correctionText=(event:Record<string,unknown>)=>{
               const presentation=presentKdsCorrection(event);
-              return presentation.label+' · '+presentation.change+'\n'+presentation.attribution+
+              return presentation.label+' · '+presentation.change+'\\n'+presentation.attribution+
                 (presentation.timestamp?' · '+presentation.timestamp:'');
             };
             for(const ticket of cloudTickets){
@@ -243,9 +251,19 @@ export function mountPosApplication(root: HTMLElement): () => void {
               nextList.append(card);
             }
             if(!cloudTickets.length)status(nextList,'No accepted cloud kitchen tickets.');
-          }catch(error){shouldCommit=false;state.textContent=error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets; showing the last successful ticket snapshot.';}
-          }catch(error){status(nextList,error instanceof Error?error.message:'Unable to load local kitchen tickets.');}
-        }catch(error){shouldCommit=false;state.textContent=error instanceof Error?error.message:'Kitchen refresh failed; showing the last successful ticket snapshot.';}finally{if(shouldCommit&&!disposed)list.replaceChildren(...Array.from(nextList.childNodes));refreshing=false;}
+          }catch(error){cloudNotice=error instanceof Error?error.message:'Unable to load accepted cloud KDS tickets.';}
+
+          // Local tickets are committed regardless of cloud availability. Cloud
+          // failure is a separate banner and never suppresses offline kitchen work.
+          if(localNotice)status(nextList,'Local kitchen: '+localNotice,true);
+          if(cloudNotice)status(nextList,'Cloud kitchen unavailable: '+cloudNotice+' Local tickets remain available.',true);
+          if(!disposed)list.replaceChildren(...Array.from(nextList.childNodes));
+          state.textContent=cloudNotice||localNotice?'Kitchen is operating with a connection warning.':'Kitchen tickets refreshed.';
+          state.className=cloudNotice||localNotice?'pos-status pos-pending':'pos-status';
+        }catch(error){
+          state.textContent=error instanceof Error?error.message:'Kitchen refresh failed.';
+          state.className='pos-status pos-pending';
+        }finally{refreshing=false;}
       };
       const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
       panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button);
