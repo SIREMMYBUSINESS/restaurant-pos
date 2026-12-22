@@ -54,7 +54,7 @@ function canAmend(principal:AuthPrincipal){return ['owner','manager','cashier','
 
 
 export async function applySavedOrderAmendment(
-  c:Context<AuthEnv>,p:AuthPrincipal,body:ReturnType<typeof normalize>,
+  c:Context<AuthEnv>,p:AuthPrincipal,body:ReturnType<typeof normalizeSavedOrderAmendment>,
   auth:Extract<Awaited<ReturnType<typeof reauthorizeSavedOrderAmendment>>,{authorized:true}>,
   proposalApproval?:{proposalId:string;proposalUuid:string;requesterUserId:string},
 ){
@@ -361,7 +361,7 @@ export function registerOrderAmendmentRoutes(app:Hono<AuthEnv>) {
   });
 
   app.post('/orders/:orderId/amendments',async c=>{
-    let body:ReturnType<typeof normalize>;
+    let body:ReturnType<typeof normalizeSavedOrderAmendment>;
     try{body=normalizeSavedOrderAmendment(await c.req.json<AmendmentBody>());}catch(e){return fail(c,400,e instanceof Error?e.message:'invalid amendment');}
     const p=c.get('principal'),db=c.env.DB,orderId=c.req.param('orderId');
     if(!orderId||orderId.length>128)return fail(c,400,'order id is invalid');
