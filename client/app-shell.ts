@@ -9,7 +9,7 @@ import { WaiterOrderCart, authorizeOrderCorrection, type CorrectionAuthorizer, t
 import { IndexedDbAmendmentOutbox, type AmendmentScope } from './offline/amendment-outbox';
 import { sendClaimedAmendment } from './offline/amendment-sync';
 import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScope, type ProposalRecord } from './offline/proposal-outbox';
-import { ProposalReconnectSync, flushPendingProposals } from './offline/proposal-sync';
+import { ProposalReconnectSync, flushPendingProposals, isTerminalProposalHttpStatus } from './offline/proposal-sync';
 import { isValidStaffPin, hasMatchingApprovalRevision } from './manager-approval-guards';
 import { presentKdsCorrection } from './kds-correction-presentation';
 
@@ -373,7 +373,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
           'Proposal status: '+state.toUpperCase()+'.';
       }catch(error){
         const message=error instanceof Error?error.message:'network error';
-        const terminalClientError=!!response&&response.status>=400&&response.status<500&&![408,425,429].includes(response.status);
+        const terminalClientError=!!response&&isTerminalProposalHttpStatus(response.status);
         if(terminalClientError){
           await proposalOutbox!.markBlocked(proposalScope,proposalId,message);
           proposalStatus.textContent='BLOCKED — the server rejected this proposal. Refresh the order and prepare a new proposal; it will not be retried automatically.';
