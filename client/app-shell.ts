@@ -488,7 +488,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     });
     if(session.role==='waiter'||session.role==='cashier')savedPanel.append(managerPanel);
     savedPanel.append(proposalPanel);
-    const     const renderCorrectionEditor=(order:SavedOrder)=>{
+    const renderCorrectionEditor=(order:SavedOrder)=>{
       const editor=doc.createElement('section');editor.className='pos-card';
       editor.append(Object.assign(doc.createElement('h3'),{textContent:'Correct '+order.order_number+' · revision '+order.revision_number}));
       const canAuthorize=session!.role==='owner'||session!.role==='manager';
