@@ -137,7 +137,7 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       const { proposal_id } = await createProposal(f);
       f.db.raw.prepare("UPDATE pos_devices SET revoked_at='2026-12-22T00:00:00.000Z' WHERE id='waiter-device'").run();
       const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST', { manager_user_id: 'manager', pin: '481592' });
-      assert.equal(response.status, 409);
+      assert.equal(response.status, 401);
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
       assert.equal(Number(f.db.raw.prepare("SELECT revision_number FROM orders WHERE id='order'").get()?.revision_number), 1);
     } finally { f.db.close(); }
