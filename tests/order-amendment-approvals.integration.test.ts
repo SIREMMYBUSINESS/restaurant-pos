@@ -157,4 +157,51 @@ describe('manager approval and rejection of saved-order amendment proposals', ()
       assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE staff_user_id='manager'").get()?.n), 0);
     } finally { f.db.close(); }
   });
+  it('expires a proposal before returning the manager queue and never changes the order', async (t) => {
+    t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-12-22T18:00:00.000Z') });
+    const f = await fixture();
+    try {
+      const { proposal_id } = await createProposal(f);
+      t.mock.timers.tick(11 * 60 * 1000);
+      const response = await request(f, WAITER_TOKEN, '/amendment-proposals/manager-queue', 'POST',
+        { manager_user_id: 'manager', pin: '481592' });
+      assert.equal(response.status, 200);
+      assert.deepEqual((await response.json() as {proposals:unknown[]}).proposals, []);
+      assert.equal(String(f.db.raw.prepare("SELECT state FROM order_amendment_proposals WHERE id=?").get(proposal_id)?.state), 'expired');
+      assert.equal(Number(f.db.raw.prepare("SELECT revision_number FROM orders WHERE id='order'").get()?.revision_number), 1);
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
+    } finally { f.db.close(); }
+  });
+
+  it('enforces the persistent manager PIN lockout before approval', async () => {
+    const f = await fixture();
+    try {
+      const { proposal_id } = await createProposal(f);
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const invalid = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST',
+          { manager_user_id: 'manager', pin: '000000' });
+        assert.equal(invalid.status, 403);
+      }
+      const locked = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST',
+        { manager_user_id: 'manager', pin: '481592' });
+      assert.equal(locked.status, 429);
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM order_amendments").get()?.n), 0);
+      assert.equal(Number(f.db.raw.prepare("SELECT revision_number FROM orders WHERE id='order'").get()?.revision_number), 1);
+    } finally { f.db.close(); }
+  });
+
+  it('does not create a manager session during same-terminal approval', async () => {
+    const f = await fixture();
+    try {
+      const { proposal_id } = await createProposal(f);
+      const response = await request(f, WAITER_TOKEN, `/orders/order/amendment-proposals/${proposal_id}/approve`, 'POST',
+        { manager_user_id: 'manager', pin: '481592' });
+      assert.equal(response.status, 201);
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE staff_user_id='manager'").get()?.n), 0);
+      assert.equal(Number(f.db.raw.prepare("SELECT COUNT(*) AS n FROM auth_sessions WHERE staff_user_id='waiter' AND revoked_at IS NULL").get()?.n), 1);
+      const amendment = f.db.raw.prepare("SELECT actor_user_id,actor_device_id FROM order_amendments WHERE order_id='order'").get() as {actor_user_id:string;actor_device_id:string};
+      assert.deepEqual({...amendment},{actor_user_id:'manager',actor_device_id:'waiter-device'});
+    } finally { f.db.close(); }
+  });
+
 });
