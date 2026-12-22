@@ -283,10 +283,10 @@ export async function applySavedOrderAmendment(
     if(proposalApproval){
       proposalStatementIndex=statements.length;
       statements.push(db.prepare(`UPDATE order_amendment_proposals
-        SET state='accepted',updated_at=?,terminal_reason=NULL,decided_by_user_id=?,decision_at=?,decision_result_json=?
+        SET state='accepted',updated_at=?,terminal_reason=NULL,decided_by_user_id=?,decided_by_device_id=?,decision_at=?,decision_result_json=?
         WHERE business_id=? AND outlet_id=? AND order_id=? AND id=? AND state='awaiting_manager'
           AND expires_at>? AND expected_revision=?`)
-        .bind(now,auth.actorUserId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,
+        .bind(now,auth.actorUserId,p.deviceId,now,JSON.stringify(result),p.businessId,p.outletId,orderId,
           proposalApproval.proposalId,now,body.expected_revision));
     }
     statements.push(db.prepare(`UPDATE sync_operations SET state='succeeded',result_json=?,completed_at=?
