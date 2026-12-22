@@ -45,7 +45,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const heading=doc.createElement('h1'); heading.textContent='Restaurant POS'; heading.className='pos-brand';
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
-  let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
+  let hubUrl='', apiBaseUrl='', businessSlug='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
   let kitchenRefreshTimer:number|undefined,kitchenResumeHandler:(()=>void)|undefined;
@@ -81,7 +81,18 @@ export function mountPosApplication(root: HTMLElement): () => void {
         hubUrl=url.toString();
         pairing=new DevicePairingClient({hubUrl,credentials:new NativeDeviceCredentialStore(new CapacitorNativeSecureStorageBridge())});
         const panel=doc.createElement('div');content.replaceChildren(panel);
-        mountDevicePairingScreen(panel,{client:pairing,onPaired:device=>{paired=device;renderLogin();}});
+        mountDevicePairingScreen(panel,{client:pairing,onPaired:async device=>{
+          paired=device;
+          const credential=await pairing!.credential(device.deviceId);
+          if(!credential?.cloudApiBaseUrl||!credential.businessSlug){
+            status(content,'Pairing succeeded, but the local hub has no verified cloud POS configuration. Ask the hub administrator to configure POS_API_BASE_URL and POS_BUSINESS_SLUG, then pair again.');
+            paired=undefined;
+            return;
+          }
+          apiBaseUrl=credential.cloudApiBaseUrl;
+          businessSlug=credential.businessSlug;
+          renderLogin();
+        }});
       }catch(error){message.textContent=error instanceof Error?error.message:'Invalid hub address.';}
     });
     content.replaceChildren(form);
@@ -89,9 +100,10 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const renderLogin=()=>{
     if(!paired||!pairing)return;
     const form=doc.createElement('form');form.append(Object.assign(doc.createElement('h2'),{textContent:'Staff sign in'}));
-    const api=input(form,'POS API base URL','api','url');api.placeholder='https://pos-api.example.com';
-    const slug=input(form,'Business slug','slug');
-    const staff=input(form,'Staff user ID','staff');
+    const connection=doc.createElement('p');connection.className='pos-status';
+    connection.textContent='Connected to '+businessSlug+' · outlet '+paired.outletId+' · '+apiBaseUrl;
+    form.append(connection);
+    const staff=input(form,'Staff ID','staff');
     const outlet=input(form,'Outlet ID','outlet');outlet.value=paired.outletId;
     const pin=input(form,'Staff PIN (6–12 digits)','pin','password');pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;
     const label=input(form,'Device label','device');label.value=paired.deviceLabel;
