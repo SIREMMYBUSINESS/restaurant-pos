@@ -44,6 +44,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   let hubUrl='', apiBaseUrl='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined;
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
+  let orderNotice:{message:string;pending:boolean}|undefined;
   const cart=new Map<string,number>();
   const cleanup=()=>{disposed=true;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
@@ -136,7 +137,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       session=undefined;cart.clear();renderLogin();
     });
     top.append(who,logout);panel.append(top);
-    const state=status(panel,'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.');
+    const state=status(panel,orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
     if(session.role==='kitchen'){
       const list=doc.createElement('div');list.className='pos-grid pos-kds-grid';
       const refresh=async()=>{
@@ -243,7 +244,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const name=doc.createElement('strong');name.textContent=item.name;
       const price=doc.createElement('small');price.textContent=(item.price_minor/100).toFixed(2)+' · Add to order';
       button.append(name,price);button.setAttribute('aria-label','Add '+item.name+' to order');
-      button.addEventListener('click',()=>{cart.set(item.id,(cart.get(item.id)||0)+1);renderOrders();});menuPanel.append(button);
+      button.addEventListener('click',()=>{const quantity=cart.get(item.id)||0;if(quantity>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};}else{cart.set(item.id,quantity+1);orderNotice=undefined;}renderOrders();});menuPanel.append(button);
     }
     panel.append(menuPanel);
     const cartPanel=doc.createElement('section');cartPanel.className='pos-card pos-cart';
@@ -255,12 +256,12 @@ export function mountPosApplication(root: HTMLElement): () => void {
       const name=doc.createElement('span');name.className='pos-cart-name';name.textContent=item.name+' · '+(item.price_minor/100).toFixed(2);
       const controls=doc.createElement('div');controls.className='pos-cart-controls';
       const minus=doc.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');
-      minus.addEventListener('click',()=>{const next=(cart.get(id)||0)-1;if(next<=0)cart.delete(id);else cart.set(id,next);renderOrders();});
+      minus.addEventListener('click',()=>{const next=(cart.get(id)||0)-1;if(next<=0)cart.delete(id);else cart.set(id,next);orderNotice=undefined;renderOrders();});
       const count=doc.createElement('span');count.textContent=String(quantity);count.setAttribute('aria-label','Quantity '+quantity);
       const plus=doc.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');
-      plus.addEventListener('click',()=>{cart.set(id,(cart.get(id)||0)+1);renderOrders();});
+      plus.addEventListener('click',()=>{const current=cart.get(id)||0;if(current>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};}else{cart.set(id,current+1);orderNotice=undefined;}renderOrders();});
       const remove=doc.createElement('button');remove.type='button';remove.className='pos-remove';remove.textContent='Remove';
-      remove.addEventListener('click',()=>{cart.delete(id);renderOrders();});
+      remove.addEventListener('click',()=>{cart.delete(id);orderNotice=undefined;renderOrders();});
       controls.append(minus,count,plus,remove);row.append(name,controls);cartPanel.append(row);
     }
     const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=cart.size===0;
@@ -282,8 +283,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
           lines:lines.map(line=>({item_id:line.item_id,quantity:line.quantity})),
           local_kitchen_order:localOrder,
         });
-        if(result.state==='succeeded')state.textContent='Cloud accepted. Order is now a sale; no payment has been recorded.';
-        else{state.textContent='PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.';state.classList.add('pos-pending');}
+        if(result.state==='succeeded')orderNotice={message:'Cloud accepted. Order is now a sale; no payment has been recorded.',pending:false};
+        else orderNotice={message:'PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.',pending:true};
         cart.clear();draftOrderType='takeaway';draftTable='';draftNotes='';renderOrders();
       }catch(error){state.textContent=error instanceof Error?error.message:'Could not save order.';}
       finally{save.disabled=false;}
