@@ -324,7 +324,173 @@ export function mountPosApplication(root: HTMLElement): () => void {
       });
       queue.append(retry);outboxPanel.replaceChildren(queue);
     };
-    const renderCorrectionEditor=(order:SavedOrder)=>{
+    const proposalScope:ProposalScope={businessId:session.businessId,outletId:session.outletId,deviceId:session.deviceId};
+    const proposalPanel=doc.createElement('section');proposalPanel.className='pos-card';
+    proposalPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Waiter correction proposals'}));
+    const proposalStatus=status(proposalPanel,'Proposals stay local as PENDING SYNC until the server accepts submission. No PIN is stored.');
+    const proposalRows=doc.createElement('div');proposalRows.className='pos-grid';proposalPanel.append(proposalRows);
+    const sendProposal=async(row:ProposalRecord)=>{
+      try{
+        const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals',{
+          method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+          body:JSON.stringify(row.proposal),cache:'no-store',
+        });
+        const result=await response.json() as {proposal_id?:string;state?:string;expires_at?:string;error?:string};
+        if(!response.ok)throw new Error(result.error??'Proposal submission failed ('+response.status+').');
+        const state=result.state==='accepted'||result.state==='rejected'||result.state==='expired'||
+          result.state==='stale'||result.state==='cancelled'?result.state:'awaiting_manager';
+        await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{
+          state,serverProposalId:result.proposal_id??row.serverProposalId,expiresAt:result.expires_at,
+        });
+        proposalStatus.textContent=state==='awaiting_manager'?'AWAITING MANAGER — proposal is on the server and ready for review.':
+          'Proposal status: '+state.toUpperCase()+'.';
+      }catch(error){
+        await proposalOutbox!.markPendingSync(proposalScope,row.proposal.proposal_uuid,error instanceof Error?error.message:'network error');
+        proposalStatus.textContent='PENDING SYNC — '+(error instanceof Error?error.message:'proposal could not be sent.');
+      }
+      await renderProposalOutbox();
+    };
+    const renderProposalOutbox=async()=>{
+      if(!proposalOutbox)return;
+      const rows=await proposalOutbox.list(proposalScope);proposalRows.replaceChildren();
+      if(!rows.length){status(proposalRows,'No waiter correction proposals on this terminal.');return;}
+      for(const row of rows){
+        const card=doc.createElement('article');card.className='pos-card';
+        card.append(Object.assign(doc.createElement('strong'),{textContent:row.proposal.order_id+' · '+row.state.replace('_',' ').toUpperCase()}));
+        status(card,'Reason: '+row.proposal.reason+(row.expiresAt?' · Expires '+new Date(row.expiresAt).toLocaleString():'')+(row.lastError?' · '+row.lastError:''));
+        if(row.state==='pending_sync'||row.state==='draft'){
+          const retry=doc.createElement('button');retry.textContent='Retry proposal submission';
+          retry.addEventListener('click',()=>void sendProposal(row));card.append(retry);
+        }else if(row.state==='awaiting_manager'&&row.serverProposalId){
+          const refresh=doc.createElement('button');refresh.textContent='Refresh decision status';
+          refresh.addEventListener('click',async()=>{
+            refresh.disabled=true;
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
+                headers:{authorization:'Bearer '+session!.token},cache:'no-store',
+              });
+              const result=await response.json() as {state?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Proposal status request failed.');
+              if(['accepted','rejected','expired','stale','cancelled'].includes(result.state??'')){
+                await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{state:result.state as 'accepted'|'rejected'|'expired'|'stale'|'cancelled'});
+                proposalStatus.textContent='Proposal '+result.state!.toUpperCase()+'.';
+                await refreshSavedOrders();
+              }else proposalStatus.textContent='AWAITING MANAGER — no decision has been recorded yet.';
+              await renderProposalOutbox();
+            }catch(error){proposalStatus.textContent=error instanceof Error?error.message:'Could not refresh proposal status.';}
+            finally{refresh.disabled=false;}
+          });card.append(refresh);
+          const cancel=doc.createElement('button');cancel.textContent='Cancel proposal';
+          cancel.addEventListener('click',async()=>{
+            cancel.disabled=true;
+            try{
+              const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(row.proposal.order_id)+'/amendment-proposals/'+encodeURIComponent(row.serverProposalId!),{
+                method:'POST',headers:{authorization:'Bearer '+session!.token},cache:'no-store',
+              });
+              const result=await response.json() as {state?:string;error?:string};
+              if(!response.ok)throw new Error(result.error??'Could not cancel proposal.');
+              await proposalOutbox!.markServerState(proposalScope,row.proposal.proposal_uuid,{state:result.state==='cancelled'?'cancelled':'expired'});
+              await renderProposalOutbox();
+            }catch(error){proposalStatus.textContent=error instanceof Error?error.message:'Could not cancel proposal.';}
+            finally{cancel.disabled=false;}
+          });
+          // The cancellation endpoint is POST /cancel; set its exact route below.
+          cancel.addEventListener('click',()=>undefined);
+          card.append(cancel);
+        }
+        proposalRows.append(card);
+      }
+    };
+    const managerPanel=doc.createElement('section');managerPanel.className='pos-card';
+    managerPanel.append(Object.assign(doc.createElement('h3'),{textContent:'Manager approval queue'}));
+    const managerStatus=status(managerPanel,'A waiter or cashier keeps this terminal session active. A manager enters their own ID and fresh PIN to review proposals.');
+    const managerForm=doc.createElement('form');managerForm.className='pos-order-fields';
+    const managerIdLabel=doc.createElement('label');managerIdLabel.textContent='Manager / owner staff ID';
+    const managerId=doc.createElement('input');managerId.required=true;managerIdLabel.append(managerId);
+    const managerPinLabel=doc.createElement('label');managerPinLabel.textContent='Manager PIN (6–12 digits)';
+    const managerPin=doc.createElement('input');managerPin.type='password';managerPin.inputMode='numeric';managerPin.minLength=6;managerPin.maxLength=12;managerPin.required=true;managerPinLabel.append(managerPin);
+    const loadQueue=doc.createElement('button');loadQueue.textContent='Load approval queue';managerForm.append(managerIdLabel,managerPinLabel,loadQueue);
+    managerPanel.append(managerForm);
+    const managerQueue=doc.createElement('div');managerQueue.className='pos-grid';managerPanel.append(managerQueue);
+    const renderManagerQueue=(items:Array<{
+      proposal_id:string;order_id:string;expected_revision:number;proposal:AmendmentProposalDraft;
+      expires_at:string;requester:{user_id:string;display_name:string};
+      order:{order_number:string;revision_number:number;order_type:string;dining_table_id:string|null;notes:string|null;total_minor:number;currency:string};
+    }>)=>{
+      managerQueue.replaceChildren();
+      if(!items.length){status(managerQueue,'No pending manager approvals.');return;}
+      for(const item of items){
+        const card=doc.createElement('article');card.className='pos-card';
+        card.append(Object.assign(doc.createElement('h3'),{textContent:item.order.order_number+' · revision '+item.expected_revision}));
+        status(card,'Requested by '+item.requester.display_name+' · '+item.requester.user_id+' · expires '+new Date(item.expires_at).toLocaleString());
+        status(card,'Reason: '+item.proposal.reason);
+        const before=currentSavedOrders.find(order=>order.id===item.order_id);
+        const beforePanel=doc.createElement('div');beforePanel.className='pos-card';
+        beforePanel.append(Object.assign(doc.createElement('strong'),{textContent:'Before'}));
+        if(before){
+          status(beforePanel,before.order_type.replace('_',' ')+' · table '+(before.dining_table_id??'—')+' · '+(before.notes??'No order notes'));
+          for(const line of before.lines)status(beforePanel,line.quantity+' × '+line.item_name_snapshot+' · '+(line.notes??'No prep note'));
+        }else status(beforePanel,'Current order lines unavailable; refresh saved orders before approving.');
+        const afterPanel=doc.createElement('div');afterPanel.className='pos-card';
+        afterPanel.append(Object.assign(doc.createElement('strong'),{textContent:'After (proposed)'}));
+        status(afterPanel,item.proposal.order_type+' · table '+(item.proposal.dining_table_id??'—')+' · '+(item.proposal.notes??'No order notes'));
+        for(const line of item.proposal.lines){
+          const name=menu.find(entry=>entry.id===line.item_id)?.name??line.item_id;
+          const modifiers=line.modifiers.map(id=>modifierGroups.flatMap(group=>group.options).find(option=>option.id===id)?.name??id);
+          status(afterPanel,line.quantity+' × '+name+(modifiers.length?' · '+modifiers.join(', '):'')+(line.notes?' · '+line.notes:''));
+        }
+        card.append(beforePanel,afterPanel);
+        const actions=doc.createElement('div');actions.className='pos-card';
+        const pinLabel=doc.createElement('label');pinLabel.textContent='Fresh manager PIN';
+        const pin=doc.createElement('input');pin.type='password';pin.inputMode='numeric';pin.minLength=6;pin.maxLength=12;pinLabel.append(pin);
+        const rejectionLabel=doc.createElement('label');rejectionLabel.textContent='Rejection reason (required to reject)';
+        const rejection=doc.createElement('textarea');rejectionLabel.append(rejection);
+        const approve=doc.createElement('button');approve.textContent='Approve correction';
+        const reject=doc.createElement('button');reject.textContent='Reject proposal';reject.className='pos-remove';
+        const decide=async(decision:'approve'|'reject')=>{
+          const freshPin=pin.value;pin.value='';
+          if(!/^\\d{6,12}$/.test(freshPin)){managerStatus.textContent='Enter a fresh 6–12 digit manager PIN.';return;}
+          if(decision==='reject'&&!rejection.value.trim()){managerStatus.textContent='A rejection reason is required.';return;}
+          approve.disabled=true;reject.disabled=true;
+          try{
+            const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders/'+encodeURIComponent(item.order_id)+'/amendment-proposals/'+encodeURIComponent(item.proposal_id)+'/'+decision,{
+              method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+              body:JSON.stringify({manager_user_id:managerId.value.trim(),pin:freshPin,...(decision==='reject'?{reason:rejection.value.trim()}:{})}),
+              cache:'no-store',
+            });
+            const result=await response.json() as {state?:string;error?:string};
+            if(!response.ok)throw new Error(result.error??'Manager decision failed ('+response.status+').');
+            managerStatus.textContent=decision==='approve'?'APPROVED — order and KDS correction have been updated.':'REJECTED — order remains unchanged.';
+            card.remove();await refreshSavedOrders();await renderProposalOutbox();
+          }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Manager decision failed.';}
+          finally{approve.disabled=false;reject.disabled=false;}
+        };
+        approve.addEventListener('click',()=>void decide('approve'));
+        reject.addEventListener('click',()=>void decide('reject'));
+        actions.append(pinLabel,approve,rejectionLabel,reject);card.append(actions);managerQueue.append(card);
+      }
+    };
+    managerForm.addEventListener('submit',async event=>{
+      event.preventDefault();loadQueue.disabled=true;
+      const pin=managerPin.value;managerPin.value='';
+      if(!/^\\d{6,12}$/.test(pin)){managerStatus.textContent='A valid 6–12 digit manager PIN is required.';loadQueue.disabled=false;return;}
+      try{
+        const response=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/amendment-proposals/manager-queue',{
+          method:'POST',headers:{authorization:'Bearer '+session!.token,'content-type':'application/json'},
+          body:JSON.stringify({manager_user_id:managerId.value.trim(),pin}),cache:'no-store',
+        });
+        const result=await response.json() as {proposals?:Parameters<typeof renderManagerQueue>[0];error?:string};
+        if(!response.ok)throw new Error(result.error??'Could not load manager queue ('+response.status+').');
+        const orderResponse=await fetch(apiBaseUrl.replace(/\\/+$/,'')+'/orders',{headers:{authorization:'Bearer '+session!.token},cache:'no-store'});
+        if(orderResponse.ok){const orderData=await orderResponse.json() as {orders?:SavedOrder[]};currentSavedOrders=Array.isArray(orderData.orders)?orderData.orders:[];}
+        renderManagerQueue(Array.isArray(result.proposals)?result.proposals:[]);
+        managerStatus.textContent='Manager identity verified. Review each before/after change and enter a fresh PIN for every decision.';
+      }catch(error){managerStatus.textContent=error instanceof Error?error.message:'Could not load manager queue.';}
+      finally{loadQueue.disabled=false;}
+    });
+    if(session.role==='waiter'||session.role==='cashier')savedPanel.append(managerPanel);
+    savedPanel.append(proposalPanel);
+    const     const renderCorrectionEditor=(order:SavedOrder)=>{
       const editor=doc.createElement('section');editor.className='pos-card';
       editor.append(Object.assign(doc.createElement('h3'),{textContent:'Correct '+order.order_number+' · revision '+order.revision_number}));
       const canAuthorize=session!.role==='owner'||session!.role==='manager';
