@@ -53,7 +53,7 @@ function snapshot(line:{item_name:string;quantity:number;unit_price_minor:number
 function canAmend(principal:AuthPrincipal){return ['owner','manager','cashier','waiter'].includes(principal.role);}
 
 
-async function applySavedOrderAmendment(
+export async function applySavedOrderAmendment(
   c:Context<AuthEnv>,p:AuthPrincipal,body:ReturnType<typeof normalize>,
   auth:Extract<Awaited<ReturnType<typeof reauthorizeSavedOrderAmendment>>,{
   const db=c.env.DB,orderId=c.req.param('orderId');authorized:true}>,
