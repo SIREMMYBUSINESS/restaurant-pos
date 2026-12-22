@@ -47,3 +47,23 @@ test('saved-order cart edits modifiers while enforcing required group cardinalit
   assert.equal(cart.snapshot().lines[0].modifiers[0].id, 'large');
   assert.throws(() => cart.setLineModifiers(line.line_id, groups, []), /modifier selection/);
 });
+
+test('same item with different modifier selections stays on separate cart lines', () => {
+  const cart = new WaiterOrderCart();
+  const regular = cart.addItem(item, groups, ['regular']);
+  const large = cart.addItem(item, groups, ['large']);
+  assert.notEqual(regular.line_id, large.line_id);
+  assert.equal(cart.snapshot().lines.length, 2);
+  assert.equal(cart.snapshot().lines[0].quantity, 1);
+  assert.equal(cart.snapshot().lines[1].quantity, 1);
+  assert.equal(cart.totals().subtotal_minor, 2800);
+});
+test('same item with the same modifier selection consolidates quantity on one line', () => {
+  const cart = new WaiterOrderCart();
+  const first = cart.addItem(item, groups, ['large']);
+  const second = cart.addItem(item, groups, ['large']);
+  assert.equal(first.line_id, second.line_id);
+  assert.equal(cart.snapshot().lines.length, 1);
+  assert.equal(cart.snapshot().lines[0].quantity, 2);
+  assert.equal(cart.totals().subtotal_minor, 3100);
+});
