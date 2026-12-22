@@ -148,7 +148,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
       session=undefined;cart.clear();renderLogin();
     });
     top.append(who,logout);panel.append(top);
-    const state=status(panel,orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
+    const state=status(panel,session.role==='kitchen'
+      ?'Local kitchen tickets and server-accepted cloud orders are shown below.'
+      :orderNotice?.message??'Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.',orderNotice?.pending??false);
     if(session.role==='kitchen'){
       const list=doc.createElement('div');list.className='pos-grid pos-kds-grid';
       let refreshing=false;
@@ -218,7 +220,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
               }
               const corrections=[...(ticket.order.corrections??[]),...(ticket.corrections??[])];
               if(corrections.length){
-                const section=doc.createElement('section');
+                const section=doc.createElement('section');section.setAttribute('aria-label','Kitchen corrections');section.setAttribute('aria-live','polite');
                 const heading=doc.createElement('strong');heading.textContent='Corrections';section.append(heading);
                 for(const event of corrections){
                   const entry=doc.createElement('p');entry.className='pos-status pos-correction';
@@ -234,7 +236,9 @@ export function mountPosApplication(root: HTMLElement): () => void {
         }finally{refreshing=false;}
       };
       const button=doc.createElement('button');button.textContent='Refresh kitchen tickets';button.addEventListener('click',()=>void refresh());
-      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button,list);content.replaceChildren(panel);
+      panel.append(Object.assign(doc.createElement('h2'),{textContent:'Kitchen display'}),button);
+      status(panel,'Tickets refresh every 15 seconds while this screen is visible and when the app reconnects or resumes.');
+      panel.append(list);content.replaceChildren(panel);
       kitchenResumeHandler=()=>{if(doc.visibilityState==='visible')void refresh();};
       doc.defaultView?.addEventListener('online',kitchenResumeHandler);
       doc.defaultView?.addEventListener('pageshow',kitchenResumeHandler);
