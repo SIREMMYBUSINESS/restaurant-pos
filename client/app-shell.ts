@@ -59,7 +59,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   };
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
-  const cart=new Map<string,number>();
+  let cart=new WaiterOrderCart();
   const cleanup=()=>{disposed=true;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
@@ -160,7 +160,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
     logout.addEventListener('click',async()=>{
       const token=session?.token;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();host=undefined;amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;
       try{await fetch(apiBaseUrl.replace(/\/+$/,'')+'/auth/logout',{method:'POST',headers:{authorization:'Bearer '+token}});}catch{}
-      session=undefined;cart.clear();renderLogin();
+      session=undefined;cart=new WaiterOrderCart();renderLogin();
     });
     top.append(who,logout);panel.append(top);
     const state=status(panel,session.role==='kitchen'
@@ -307,71 +307,129 @@ export function mountPosApplication(root: HTMLElement): () => void {
     orderPane.append(fields);
     const menuPanel=doc.createElement('div');menuPanel.className='pos-grid pos-menu-grid';
     const cartPanel=doc.createElement('section');cartPanel.className='pos-card pos-cart';
+    const modifierPicker=doc.createElement('section');modifierPicker.className='pos-card';modifierPicker.hidden=true;
+    menuPanel.append(modifierPicker);
+    let pendingModifierItem:MenuItem|undefined;
+    let pendingModifierIds=new Set<string>();
     const renderCartView=()=>{
       cartPanel.replaceChildren(Object.assign(doc.createElement('h3'),{textContent:'Order items'}));
-      if(!cart.size)status(cartPanel,'Your order is empty. Add items from the menu to get started.');
-      for(const [id,quantity] of cart){
-        const item=menu.find(row=>row.id===id);if(!item)continue;
+      const snapshot=cart.snapshot();
+      if(!snapshot.lines.length)status(cartPanel,'Your order is empty. Add items from the menu to get started.');
+      for(const line of snapshot.lines){
         const row=doc.createElement('div');row.className='pos-cart-line';
-        const name=doc.createElement('span');name.className='pos-cart-name';name.textContent=item.name+' · '+formatMoney(item.price_minor);
+        const details=doc.createElement('div');
+        const name=doc.createElement('div');name.className='pos-cart-name';name.textContent=line.item_name+' · '+formatMoney(line.unit_price_minor+line.modifiers.reduce((sum,option)=>sum+option.price_delta_minor,0));
+        details.append(name);
+        if(line.modifiers.length){const selected=doc.createElement('small');selected.textContent=line.modifiers.map(option=>option.name).join(', ');details.append(selected);}
+        if(line.notes){const note=doc.createElement('small');note.textContent='Note: '+line.notes;details.append(note);}
         const controls=doc.createElement('div');controls.className='pos-cart-controls';
-        const minus=doc.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+item.name+' quantity');
-        minus.addEventListener('click',()=>{const next=(cart.get(id)||0)-1;if(next<=0)cart.delete(id);else cart.set(id,next);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
-        const count=doc.createElement('span');count.textContent=String(quantity);count.setAttribute('aria-label','Quantity '+quantity);
-        const plus=doc.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+item.name+' quantity');
-        plus.addEventListener('click',()=>{const current=cart.get(id)||0;if(current>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};state.textContent=orderNotice.message;}else{cart.set(id,current+1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';}renderCartView();});
+        const minus=doc.createElement('button');minus.type='button';minus.textContent='−';minus.setAttribute('aria-label','Decrease '+line.item_name+' quantity');
+        minus.addEventListener('click',()=>{cart.setQuantity(line.line_id,line.quantity-1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
+        const count=doc.createElement('span');count.textContent=String(line.quantity);count.setAttribute('aria-label','Quantity '+line.quantity);
+        const plus=doc.createElement('button');plus.type='button';plus.textContent='+';plus.setAttribute('aria-label','Increase '+line.item_name+' quantity');
+        plus.addEventListener('click',()=>{if(line.quantity>=999){orderNotice={message:'Maximum quantity for '+line.item_name+' is 999.',pending:false};state.textContent=orderNotice.message;}else{cart.setQuantity(line.line_id,line.quantity+1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';}renderCartView();});
         const remove=doc.createElement('button');remove.type='button';remove.className='pos-remove';remove.textContent='Remove';
-        remove.addEventListener('click',()=>{cart.delete(id);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
-        controls.append(minus,count,plus,remove);row.append(name,controls);cartPanel.append(row);
+        remove.addEventListener('click',()=>{cart.removeLine(line.line_id);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();});
+        controls.append(minus,count,plus,remove);row.append(details,controls);cartPanel.append(row);
       }
-      const subtotalMinor=[...cart.entries()].reduce((sum,[id,quantity])=>{
-        const item=menu.find(row=>row.id===id);return sum+(item?item.price_minor*quantity:0);
-      },0);
+      const subtotalMinor=cart.totals().subtotal_minor;
       const totals=doc.createElement('section');totals.className='pos-status';totals.setAttribute('aria-label','Order subtotal');
       const subtotal=doc.createElement('strong');subtotal.textContent='Subtotal · '+formatMoney(subtotalMinor);
       const taxNote=doc.createElement('p');taxNote.textContent='VAT/tax and the final total are confirmed by the server after cloud acceptance. A PENDING SYNC draft is not a sale and cannot be charged.';
       totals.append(subtotal,taxNote);cartPanel.append(totals);
-      const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=cart.size===0;
+      const save=doc.createElement('button');save.textContent='Save draft and send to kitchen';save.disabled=snapshot.lines.length===0;
       save.addEventListener('click',async()=>{
         save.disabled=true;
         try{
           if(orderType.value==='dine_in'&&!table.value.trim())throw new Error('Dining table ID is required for dine-in.');
-          const lines=[...cart.entries()].map(([id,quantity])=>{const item=menu.find(row=>row.id===id)!;return {item_id:id,quantity,item};});
+          const lines=snapshot.lines.map(line=>({line,item:menu.find(row=>row.id===line.item_id)!}));
           const localOrder:LocalKitchenOrder={
             orderType:orderType.value as LocalKitchenOrder['orderType'],
             tableName:orderType.value==='dine_in'?table.value.trim():null,
             notes:notes.value||null,
-            lines:lines.map(line=>({itemId:line.item_id,name:line.item.name,quantity:line.quantity,station:line.item.preparation_station})),
+            lines:lines.map(({line,item})=>({itemId:line.item_id,name:line.item_name,quantity:line.quantity,
+              modifiers:line.modifiers.map(option=>option.name),notes:line.notes,station:item.preparation_station})),
           };
           const result=await host!.saveDraft({
             order_type:localOrder.orderType,
             ...(localOrder.tableName?{dining_table_id:localOrder.tableName}:{}),
             ...(notes.value?{notes:notes.value}:{}),
-            lines:lines.map(line=>({item_id:line.item_id,quantity:line.quantity})),
+            lines:lines.map(({line})=>({item_id:line.item_id,quantity:line.quantity,
+              modifiers:line.modifiers.map(option=>option.id),notes:line.notes})),
             local_kitchen_order:localOrder,
           });
           if(result.state==='succeeded')orderNotice={message:'Cloud accepted. Order is now a sale; no payment has been recorded.',pending:false};
           else orderNotice={message:'PENDING SYNC — saved locally and sent to the kitchen hub. This is not a sale and cannot be charged.',pending:true};
           state.textContent=orderNotice.message;state.className=orderNotice.pending?'pos-status pos-pending':'pos-status';
-          cart.clear();draftOrderType='takeaway';draftTable='';draftNotes='';
+          cart=new WaiterOrderCart();draftOrderType='takeaway';draftTable='';draftNotes='';
           orderType.value=draftOrderType;table.value='';notes.value='';
+          modifierPicker.hidden=true;pendingModifierItem=undefined;pendingModifierIds.clear();
           renderCartView();
         }catch(error){state.textContent=error instanceof Error?error.message:'Could not save order.';}
         finally{save.disabled=false;}
       });
       cartPanel.append(save);
     };
+    const renderModifierPicker=()=>{
+      modifierPicker.replaceChildren();
+      if(!pendingModifierItem){modifierPicker.hidden=true;return;}
+      const item=pendingModifierItem;modifierPicker.hidden=false;
+      modifierPicker.append(Object.assign(doc.createElement('h3'),{textContent:'Customize '+item.name}));
+      for(const group of modifierGroups.filter(row=>row.item_ids.includes(item.id))){
+        const groupPanel=doc.createElement('fieldset');groupPanel.className='pos-card';
+        const legend=doc.createElement('legend');legend.textContent=group.name+(group.required?' · Required':' · Optional')+' (choose '+group.min_select+'–'+group.max_select+')';groupPanel.append(legend);
+        const selectedInGroup=()=>group.options.filter(option=>pendingModifierIds.has(option.id)).length;
+        if(!group.required&&group.min_select===0&&group.max_select===1){
+          const label=doc.createElement('label');const radio=doc.createElement('input');radio.type='radio';radio.name='modifier-'+group.id;radio.value='';radio.checked=selectedInGroup()===0;
+          radio.addEventListener('change',()=>{for(const option of group.options)pendingModifierIds.delete(option.id);});label.append(radio,doc.createTextNode('No selection'));groupPanel.append(label);
+        }
+        for(const option of group.options){
+          const label=doc.createElement('label');label.className='pos-modifier-option';
+          const control=doc.createElement('input');control.type=group.max_select===1?'radio':'checkbox';control.name='modifier-'+group.id;control.value=option.id;control.checked=pendingModifierIds.has(option.id);
+          control.addEventListener('change',()=>{
+            if(control.checked){
+              if(group.max_select===1){
+                for(const other of group.options)pendingModifierIds.delete(other.id);
+              }else if(selectedInGroup()>=group.max_select){
+                control.checked=false;state.textContent='Choose no more than '+group.max_select+' option(s) for '+group.name+'.';return;
+              }
+              pendingModifierIds.add(option.id);
+            }else pendingModifierIds.delete(option.id);
+            renderModifierPicker();
+          });
+          const caption=doc.createElement('span');caption.textContent=option.name+(option.price_delta_minor?' · +'+formatMoney(option.price_delta_minor):'');
+          label.append(control,caption);groupPanel.append(label);
+        }
+        modifierPicker.append(groupPanel);
+      }
+      const actions=doc.createElement('div');actions.className='pos-row';
+      const add=doc.createElement('button');add.type='button';add.textContent='Add customized item';
+      add.addEventListener('click',()=>{
+        try{cart.addItem(item,modifierGroups,[...pendingModifierIds]);pendingModifierItem=undefined;pendingModifierIds.clear();modifierPicker.hidden=true;orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();}
+        catch(error){state.textContent=error instanceof Error?error.message:'Modifier selection is invalid.';}
+      });
+      const cancel=doc.createElement('button');cancel.type='button';cancel.className='pos-remove';cancel.textContent='Cancel';
+      cancel.addEventListener('click',()=>{pendingModifierItem=undefined;pendingModifierIds.clear();modifierPicker.hidden=true;});
+      actions.append(add,cancel);modifierPicker.append(actions);
+    };
     for(const item of menu){
-      const button=doc.createElement('button');button.className='pos-card pos-menu-item';
+      const button=doc.createElement('button');button.className='pos-card pos-menu-item';button.type='button';
       const name=doc.createElement('strong');name.textContent=item.name;
       const price=doc.createElement('small');price.textContent=formatMoney(item.price_minor)+' · Add to order';
-      button.append(name,price);button.setAttribute('aria-label','Add '+item.name+' to order');
-      button.addEventListener('click',()=>{const quantity=cart.get(item.id)||0;if(quantity>=999){orderNotice={message:'Maximum quantity for '+item.name+' is 999.',pending:false};state.textContent=orderNotice.message;}else{cart.set(item.id,quantity+1);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';}renderCartView();});
+      button.append(name,price);button.setAttribute('aria-label','Customize '+item.name+' and add to order');
+      button.addEventListener('click',()=>{
+        const groups=modifierGroups.filter(group=>group.item_ids.includes(item.id));
+        if(!groups.length){
+          try{cart.addItem(item,modifierGroups,[]);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();}
+          catch(error){state.textContent=error instanceof Error?error.message:'Could not add item.';}
+          return;
+        }
+        pendingModifierItem=item;pendingModifierIds=new Set();renderModifierPicker();
+      });
       menuPanel.append(button);
     }
     const orderLayout=doc.createElement('div');orderLayout.className='pos-order-layout';orderLayout.append(menuPanel,cartPanel);orderPane.append(orderLayout);
     renderCartView();
-
     const savedPanel=doc.createElement('section');savedPanel.className='pos-card';
     savedPanel.append(Object.assign(doc.createElement('h2'),{textContent:'Saved orders — corrections'}));
     const savedStatus=status(savedPanel,'Corrections require an online owner or manager session and a fresh PIN for every submission.');
