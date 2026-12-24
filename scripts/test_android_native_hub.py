@@ -49,6 +49,18 @@ class AndroidNativeHubParityTests(unittest.TestCase):
         self.assertIn("/events",android); self.assertIn("/status",android)
         self.assertIn("after_version",node)
 
+    def test_android_service_starts_https_handler_and_reports_truthful_state(self):
+        service=self.read("native/android/LocalHubForegroundService.java")
+        plugin=self.read("native/android/LocalHubPlugin.java")
+        handler=self.read("native/android/LocalHubApiHandler.java")
+        self.assertIn("new LocalHubHttpsServer(lan,4318,api)",service)
+        self.assertIn('state="running"',service)
+        self.assertIn("createPairingCode",plugin)
+        self.assertIn("certificateFingerprint",plugin)
+        self.assertIn("setInstanceFollowRedirects(false)",plugin)
+        self.assertIn("consumed_at",handler)
+        self.assertIn("rotated_to_hash",handler)
+
     def test_installer_includes_complete_native_api(self):
         source=self.read("scripts/install_android_native_hub.py")
         for name in ("LocalHubHttpsServer.java","LocalHubPinnedHttpClient.java",
