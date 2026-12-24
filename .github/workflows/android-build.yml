@@ -12,6 +12,7 @@ on:
       - "vite.config.ts"
       - "index.html"
       - "scripts/harden_android_manifest.py"
+      - "scripts/test_android_manifest.py"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
   push:
@@ -70,6 +71,7 @@ jobs:
         run: |
           npm run typecheck
           npm run test
+          python3 -m unittest scripts/test_android_manifest.py
           python3 scripts/validate_schema.py
           npm run build:pos
 
@@ -79,7 +81,7 @@ jobs:
       - name: Sync web assets and native plugins
         run: npx cap sync android
 
-      - name: Disable Android backup for device credentials
+      - name: Harden Android manifest and enable QR camera permission
         run: python3 scripts/harden_android_manifest.py android/app/src/main/AndroidManifest.xml
 
       - name: Build debug APK

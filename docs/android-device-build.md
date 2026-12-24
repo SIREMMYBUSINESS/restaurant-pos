@@ -10,7 +10,7 @@ Capacitor 8 Android host on a GitHub-hosted Ubuntu runner. The generated
 2. Runs the POS typechecks, automated tests and SQLite schema validator.
 3. Builds the Vite application.
 4. Generates and syncs the Capacitor Android host and native plugins.
-5. Disables Android Auto Backup and cleartext traffic in the generated manifest.
+5. Declares Android camera permission for QR scanning, keeps camera hardware optional for manual-code fallback, and disables Android Auto Backup and cleartext traffic in the generated manifest.
 6. Builds an unsigned debug APK and publishes it as the
    `restaurant-pos-android-debug` Actions artifact for 14 days.
 
@@ -30,6 +30,10 @@ After the workflow completes successfully:
 
 The workflow does not require a local Node.js installation, Git, Android
 Studio, Codespaces, repository secrets, or signing credentials.
+
+## QR pairing camera permission
+
+The generated APK declares `android.permission.CAMERA`. Capacitor Android handles the runtime permission prompt when the trusted app WebView requests camera access for QR scanning. On first scan, Android should ask the user to allow camera access. If permission was previously denied, open **Android Settings → Apps → Restaurant POS → Permissions → Camera** and allow it, then reopen the pairing screen. Camera hardware remains optional so manual one-time pairing-code entry still works on devices without a camera.
 
 ## Physical test plan (when devices are selected)
 
