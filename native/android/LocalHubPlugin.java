@@ -66,7 +66,7 @@ public final class LocalHubPlugin extends Plugin {
             else getContext().startService(service);
             JSObject result = new JSObject();
             result.put("state", "starting");
-            result.put("message", "Service starting; LAN listener is not part of this build.");
+            result.put("message", "Secure local hub is starting.");
             call.resolve(result);
         } catch (Exception error) {
             call.reject(error instanceof SecurityException
@@ -90,7 +90,7 @@ public final class LocalHubPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("state", LocalHubForegroundService.getState());
         result.put("lastError", LocalHubForegroundService.getLastError());
-        result.put("lanHosting", false);
+        result.put("lanHosting", "running".equals(LocalHubForegroundService.getState()));\n        result.put("hubUrl", LocalHubForegroundService.getHubUrl());\n        try { result.put("certificateFingerprint", LocalHubTlsIdentity.ensureFingerprint()); } catch (Exception ignored) { }
         call.resolve(result);
     }
 
