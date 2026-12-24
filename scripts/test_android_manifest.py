@@ -53,6 +53,11 @@ class AndroidManifestHardeningTests(unittest.TestCase):
             self.assertIsNotNone(application)
             self.assertEqual(application.get(f"{{{ANDROID_NS}}}allowBackup"), "false")
             self.assertEqual(application.get(f"{{{ANDROID_NS}}}usesCleartextTraffic"), "false")
+            service = application.find("service")
+            self.assertIsNotNone(service)
+            self.assertEqual(service.get(ANDROID_NAME), ".LocalHubForegroundService")
+            self.assertEqual(service.get(f"{{{ANDROID_NS}}}exported"), "false")
+            self.assertEqual(service.get(f"{{{ANDROID_NS}}}foregroundServiceType"), "connectedDevice")
 
     def test_is_idempotent(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
