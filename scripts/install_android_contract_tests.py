@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Install shared local-hub contract fixtures and Android instrumentation tests."""
+"""Install shared local-hub contract fixtures as Android JVM/Robolectric tests."""
 from pathlib import Path
 import re
 import shutil
@@ -8,6 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = Path("com") / "siremmybusiness" / "restaurantpos"
 KOTLIN_ALIGNMENT_MARKER = "// restaurant-pos: align legacy Kotlin stdlib artifacts"
+ROBOLECTRIC_MARKER = "org.robolectric:robolectric"
 
 
 def align_kotlin_runtime(project: Path) -> None:
@@ -41,41 +42,41 @@ def main() -> int:
     gradle = app / "build.gradle"
     if not gradle.is_file():
         raise SystemExit(f"generated Android app Gradle file not found: {gradle}")
-    source = ROOT / "native" / "android-test" / "LocalHubContractInstrumentationTest.java"
+    source = ROOT / "native" / "android-test" / "LocalHubContractRobolectricTest.java"
     fixture = ROOT / "tests" / "fixtures" / "local-hub-contract.json"
     if not source.is_file() or not fixture.is_file():
         raise SystemExit("shared local-hub contract test source or fixture is missing")
 
-    destination = app / "src" / "androidTest" / "java" / PACKAGE
+    destination = app / "src" / "test" / "java" / PACKAGE
     destination.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(source, destination / source.name)
-    assets = app / "src" / "androidTest" / "assets"
-    assets.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(fixture, assets / fixture.name)
+    resources = app / "src" / "test" / "resources"
+    resources.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(fixture, resources / fixture.name)
 
     text = gradle.read_text(encoding="utf-8")
-    runner = 'testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"'
-    if "testInstrumentationRunner" in text:
-        text = re.sub(r'testInstrumentationRunner\s+"[^"]+"', runner, text, count=1)
-    else:
-        match = re.search(r"defaultConfig\s*\{", text)
+    if "unitTests.includeAndroidResources" not in text:
+        match = re.search(r"android\\s*\\{", text)
         if not match:
-            raise SystemExit("could not locate defaultConfig block in app/build.gradle")
-        text = text[:match.end()] + "\n        " + runner + text[match.end():]
+            raise SystemExit("could not locate android block in app/build.gradle")
+        text = text[:match.end()] + (
+            "\n    testOptions {\n"
+            "        unitTests.includeAndroidResources = true\n"
+            "    }"
+        ) + text[match.end():]
 
     dependencies = (
-        '    androidTestImplementation "androidx.test:runner:1.6.2"\n'
-        '    androidTestImplementation "androidx.test:core:1.6.1"\n'
-        '    androidTestImplementation "androidx.test.ext:junit:1.2.1"\n'
+        '    testImplementation "junit:junit:4.13.2"\n'
+        '    testImplementation "org.robolectric:robolectric:4.14.1"\n'
     )
-    if "androidx.test:runner" not in text:
-        match = re.search(r"dependencies\s*\{", text)
+    if ROBOLECTRIC_MARKER not in text:
+        match = re.search(r"dependencies\\s*\\{", text)
         if not match:
             raise SystemExit("could not locate dependencies block in app/build.gradle")
         text = text[:match.end()] + "\n" + dependencies + text[match.end():]
     gradle.write_text(text, encoding="utf-8")
     align_kotlin_runtime(project)
-    print("Installed shared Node/Android contract tests and aligned generated Kotlin runtime dependencies.")
+    print("Installed shared Android contract tests for JVM execution with Robolectric.")
     return 0
 
 
