@@ -7,8 +7,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "native" / "android"
 PACKAGE = Path("com") / "siremmybusiness" / "restaurantpos"
-FILES = ("LocalHubStore.java", "LocalHubTlsIdentity.java",
-         "LocalHubForegroundService.java", "LocalHubPlugin.java", "MainActivity.java")
+FILES = (
+    "LocalHubStore.java", "LocalHubTlsIdentity.java", "LocalHubHttpsServer.java",
+    "LocalHubPinnedHttpClient.java", "LocalHubApiContract.java",
+    "LocalHubForegroundService.java", "LocalHubPlugin.java", "MainActivity.java",
+)
 
 def main() -> int:
     if len(sys.argv) != 2:
@@ -21,9 +24,10 @@ def main() -> int:
     destination.mkdir(parents=True, exist_ok=True)
     for name in FILES:
         source = SOURCE / name
-        if not source.is_file(): raise SystemExit(f"native source missing: {source}")
+        if not source.is_file():
+            raise SystemExit(f"native source missing: {source}")
         shutil.copyfile(source, destination / name)
-    print("Installed Android local-hub storage, service and Capacitor bridge.")
+    print("Installed Android local-hub storage, TLS listener/client and Capacitor bridge.")
     return 0
 
 if __name__ == "__main__":
