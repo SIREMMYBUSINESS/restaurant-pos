@@ -12,8 +12,8 @@ public final class LocalHubForegroundService extends Service {
  public static final String ACTION_STOP="com.siremmybusiness.restaurantpos.LOCAL_HUB_STOP";
  private static final String CHANNEL_ID="local_hub";private static final int NOTIFICATION_ID=7314;
  private static volatile String state="stopped",lastError="";
- private static LocalHubHttpsServer listener;private static LocalHubApiHandler api;
- public static String getState(){return state;}public static String getLastError(){return lastError;}
+ private static LocalHubHttpsServer listener;private static LocalHubApiHandler api;private static String hubUrl="";
+ public static String getState(){return state;}public static String getLastError(){return lastError;}public static String getHubUrl(){return hubUrl;}
  public static synchronized org.json.JSONObject createPairingCode(String business,String outlet,String role,String label,int ttl)throws Exception{
   if(!"running".equals(state)||api==null)throw new IllegalStateException("local_hub_not_running");
   if(!"owner".equals(role)&&!"manager".equals(role))throw new SecurityException("role_forbidden");
@@ -25,7 +25,7 @@ public final class LocalHubForegroundService extends Service {
   if(ACTION_STOP.equals(action)){stopHub();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();return START_NOT_STICKY;}
   if("running".equals(state))return START_STICKY;
   state="starting";lastError="";startForeground(NOTIFICATION_ID,notification("Starting local hub","Opening secure LAN listener."));
-  try{api=new LocalHubApiHandler(this);LocalHubTlsIdentity.ensureFingerprint();InetAddress lan=findLanAddress();listener=new LocalHubHttpsServer(lan,4318,api);listener.start();state="running";updateNotification("Local hub running","Secure kitchen LAN service active on port 4318.");}
+  try{api=new LocalHubApiHandler(this);LocalHubTlsIdentity.ensureFingerprint();InetAddress lan=findLanAddress();listener=new LocalHubHttpsServer(lan,4318,api);listener.start();hubUrl="https://"+lan.getHostAddress()+":4318";state="running";updateNotification("Local hub running","Secure kitchen LAN service active on port 4318.");}
   catch(Exception error){lastError=error.getClass().getSimpleName();state="error";stopHub();updateNotification("Local hub unavailable","Could not start secure LAN service.");stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
   return START_NOT_STICKY;
  }
@@ -34,7 +34,7 @@ public final class LocalHubForegroundService extends Service {
   while(interfaces.hasMoreElements()){NetworkInterface network=interfaces.nextElement();if(!network.isUp()||network.isLoopback()||network.isVirtual())continue;Enumeration<InetAddress> addresses=network.getInetAddresses();while(addresses.hasMoreElements()){InetAddress a=addresses.nextElement();if(a instanceof Inet4Address&&a.isSiteLocalAddress()&&!a.isLoopbackAddress())return a;}}
   throw new IllegalStateException("no_private_lan_ipv4_address");
  }
- private static synchronized void stopHub(){if(listener!=null){listener.close();listener=null;}if(api!=null){api.close();api=null;}if(!"error".equals(state))state="stopped";}
+ private static synchronized void stopHub(){if(listener!=null){listener.close();listener=null;}hubUrl="";if(api!=null){api.close();api=null;}if(!"error".equals(state))state="stopped";}
  @Override public void onDestroy(){stopHub();super.onDestroy();}
  @Override public IBinder onBind(Intent intent){return null;}
  private void createNotificationChannel(){if(Build.VERSION.SDK_INT>=Build.VERSION_CODES.O){NotificationChannel c=new NotificationChannel(CHANNEL_ID,"Local hub",NotificationManager.IMPORTANCE_LOW);c.setDescription("Shows local hub service status.");getSystemService(NotificationManager.class).createNotificationChannel(c);}}
