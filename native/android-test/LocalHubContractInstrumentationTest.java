@@ -81,7 +81,7 @@ public final class LocalHubContractInstrumentationTest extends InstrumentationTe
             .put("status","preparing").put("createdAt",100);
         String statusPath="/v1/kitchen/tickets/"+ticketId+"/status";
         assertEquals(expected.getInt("kitchenTransition"),call("POST",statusPath,kitchenToken,transition).status);
-        assertEquals(expected.getInt("kitchenEventReplay"),json(call("POST",statusPath,kitchenToken,transition)).getBoolean("replayed")?expected.getInt("kitchenEventReplay"):0);
+        LocalHubHttpsServer.Response replay=call("POST",statusPath,kitchenToken,transition);\n        assertEquals(expected.getInt("kitchenEventReplay"),replay.status);\n        assertTrue(json(replay).getBoolean("replayed"));
         JSONObject stale=new JSONObject(transition.toString()).put("eventId","dddddddd-dddd-4ddd-8ddd-dddddddddddd");
         assertEquals(expected.getInt("staleTransitionRejected"),call("POST",statusPath,kitchenToken,stale).status);
         JSONObject history=json(call("GET","/v1/kitchen/tickets/"+ticketId+"/events?after_version=0",kitchenToken,null));
