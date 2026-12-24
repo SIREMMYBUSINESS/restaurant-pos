@@ -37,6 +37,11 @@ on:
       - "index.html"
       - "scripts/harden_android_manifest.py"
       - "scripts/install_android_native_hub.py"
+      - "scripts/install_android_contract_tests.py"
+      - "scripts/test_android_contract_installer.py"
+      - "native/android-test/**"
+      - "tests/fixtures/**"
+      - "tests/local-hub-shared-contract.test.ts"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
 
