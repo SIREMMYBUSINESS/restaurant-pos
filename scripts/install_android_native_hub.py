@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
-"""Copy the Android local-hub native foundation into Capacitor's generated host."""
-
+"""Install native local-hub sources into Capacitor's generated Android host."""
 from pathlib import Path
 import shutil
 import sys
@@ -8,8 +7,8 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "native" / "android"
 PACKAGE = Path("com") / "siremmybusiness" / "restaurantpos"
-FILES = ("LocalHubStore.java", "LocalHubTlsIdentity.java")
-
+FILES = ("LocalHubStore.java", "LocalHubTlsIdentity.java",
+         "LocalHubForegroundService.java", "LocalHubPlugin.java", "MainActivity.java")
 
 def main() -> int:
     if len(sys.argv) != 2:
@@ -22,12 +21,10 @@ def main() -> int:
     destination.mkdir(parents=True, exist_ok=True)
     for name in FILES:
         source = SOURCE / name
-        if not source.is_file():
-            raise SystemExit(f"native source missing: {source}")
+        if not source.is_file(): raise SystemExit(f"native source missing: {source}")
         shutil.copyfile(source, destination / name)
-    print("Installed Android local-hub storage and Keystore identity foundation.")
+    print("Installed Android local-hub storage, service and Capacitor bridge.")
     return 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
