@@ -31,23 +31,23 @@ def main() -> int:
     text = gradle.read_text(encoding="utf-8")
     runner = 'testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"'
     if "testInstrumentationRunner" in text:
-        text = re.sub(r'testInstrumentationRunner\\s+["\\'][^"\\']+["\\']', runner, text, count=1)
+        text = re.sub(r'testInstrumentationRunner\s+["\'][^"\']+["\']', runner, text, count=1)
     else:
-        match = re.search(r"defaultConfig\\s*\\{", text)
+        match = re.search(r"defaultConfig\s*\{", text)
         if not match:
             raise SystemExit("could not locate defaultConfig block in app/build.gradle")
-        text = text[:match.end()] + "\\n        " + runner + text[match.end():]
+        text = text[:match.end()] + "\n        " + runner + text[match.end():]
 
     dependencies = (
-        '    androidTestImplementation "androidx.test:runner:1.6.2"\\n'
-        '    androidTestImplementation "androidx.test:core:1.6.1"\\n'
-        '    androidTestImplementation "androidx.test.ext:junit:1.2.1"\\n'
+        '    androidTestImplementation "androidx.test:runner:1.6.2"\n'
+        '    androidTestImplementation "androidx.test:core:1.6.1"\n'
+        '    androidTestImplementation "androidx.test.ext:junit:1.2.1"\n'
     )
     if "androidx.test:runner" not in text:
-        match = re.search(r"dependencies\\s*\\{", text)
+        match = re.search(r"dependencies\s*\{", text)
         if not match:
             raise SystemExit("could not locate dependencies block in app/build.gradle")
-        text = text[:match.end()] + "\\n" + dependencies + text[match.end():]
+        text = text[:match.end()] + "\n" + dependencies + text[match.end():]
     gradle.write_text(text, encoding="utf-8")
     print("Installed shared Node/Android local-hub contract tests with AndroidX instrumentation runner.")
     return 0
