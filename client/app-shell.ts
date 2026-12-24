@@ -12,6 +12,7 @@ import { IndexedDbProposalOutbox, type AmendmentProposalDraft, type ProposalScop
 import { ProposalReconnectSync, flushPendingProposals, isTerminalProposalHttpStatus } from './offline/proposal-sync';
 import { isValidStaffPin, hasMatchingApprovalRevision } from './manager-approval-guards';
 import { presentKdsCorrection } from './kds-correction-presentation';
+import { filterMenuItems, type MenuCategory } from './menu-filter';
 
 const css = `
 :root{color-scheme:light;font-family:Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#172033;background:#f3f6fb;font-synthesis:none;text-rendering:optimizeLegibility;--ink:#172033;--muted:#64748b;--line:#dbe3ee;--surface:#fff;--brand:#147d72;--brand-dark:#10675f;--warning:#fff7e6;--warning-line:#e7b34c;--danger:#a52828}
@@ -24,6 +25,7 @@ const css = `
 .pos button{min-height:46px;padding:11px 16px;border:1px solid var(--brand);border-radius:11px;background:var(--brand);color:#fff;font-weight:700;cursor:pointer;transition:background .15s,border-color .15s,transform .15s,box-shadow .15s}.pos button:hover:not(:disabled){background:var(--brand-dark);border-color:var(--brand-dark);box-shadow:0 5px 14px #147d7226}.pos button:active:not(:disabled){transform:translateY(1px)}.pos button:focus-visible{outline:3px solid #147d7255;outline-offset:2px}.pos button:disabled{opacity:.48;cursor:not-allowed;box-shadow:none}
 .pos-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,230px),1fr));gap:12px;align-items:stretch}.pos-card{min-width:0;padding:16px;border:1px solid var(--line);border-radius:16px;background:var(--surface);box-shadow:0 3px 12px #1e293b08}.pos-card p{margin:7px 0}
 .pos button.pos-card,.pos button.pos-menu-item{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:6px;min-height:94px;padding:16px;text-align:left;background:#fff;color:var(--ink);border-color:var(--line);white-space:normal}.pos button.pos-card:hover:not(:disabled),.pos button.pos-menu-item:hover:not(:disabled){background:#f1f8f7;border-color:#91c6bd;color:#123b53}.pos-menu-item strong{font-size:1rem}.pos-menu-item small{color:var(--muted);font-weight:600}
+.pos-menu-browser{display:grid;gap:12px;min-width:0;align-content:start}.pos-menu-search-label{display:grid;gap:6px}.pos-menu-category-nav{display:flex;gap:8px;overflow-x:auto;padding:2px 0 6px;overscroll-behavior-x:contain}.pos button.pos-category-button{flex:0 0 auto;min-height:42px;padding:9px 14px;background:#fff;color:var(--ink);border-color:var(--line);white-space:nowrap}.pos button.pos-category-button[aria-pressed="true"]{background:var(--brand);color:#fff;border-color:var(--brand)}.pos-menu-empty{grid-column:1/-1;margin:0;color:var(--muted)}
 .pos-status{margin:0;padding:12px 14px;border:1px solid #d7e1eb;border-radius:12px;background:#f1f5f9;color:#334155;font-size:.92rem;line-height:1.5;overflow-wrap:anywhere}.pos-pending{background:var(--warning);border:1px solid var(--warning-line);color:#754b00}
 .pos-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}.pos-topbar{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px;border:1px solid var(--line);border-radius:14px;background:#fff}.pos-topbar p{margin:0;font-weight:700;color:#334155}.pos-workspace{gap:18px!important}
 .pos-order-fields{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;align-items:start}.pos-order-fields label{min-width:0}.pos-menu-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,190px),1fr))}
@@ -35,7 +37,7 @@ const css = `
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
 `;
 
-type MenuItem = {id:string;name:string;price_minor:number;preparation_station:string;description?:string|null};
+type MenuItem = {id:string;category_id:string;sku?:string|null;name:string;price_minor:number;preparation_station:string;description?:string|null};
 type SavedOrder = {id:string;order_number:string;order_type:'dine_in'|'takeaway'|'delivery';dining_table_id:string|null;notes:string|null;status:string;revision_number:number;total_minor:number;currency:string;created_at:string;lines:Array<{id:string;item_id:string;item_name_snapshot:string;quantity:number;unit_price_minor:number;line_total_minor:number;notes:string|null;modifiers:string[]}>};
 const formatMoney=(minor:number,currency='GMD')=>new Intl.NumberFormat('en-GM',{style:'currency',currency,minimumFractionDigits:2,maximumFractionDigits:2}).format(minor/100);
 
@@ -50,7 +52,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
   let hubUrl='', apiBaseUrl='', businessSlug='', session:Session|undefined, host:Host|undefined;
-  let menu:MenuItem[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
+  let menu:MenuItem[]=[], menuCategories:MenuCategory[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
   let kitchenRefreshTimer:number|undefined,kitchenResumeHandler:(()=>void)|undefined;
   const stopKitchenRefresh=()=>{
@@ -147,7 +149,8 @@ export function mountPosApplication(root: HTMLElement): () => void {
     proposalOutbox=new IndexedDbProposalOutbox();await proposalOutbox.open();
     const response=await fetch(apiBaseUrl.replace(/\/+$/,'')+'/catalog',{headers:{authorization:'Bearer '+session.token},cache:'no-store'});
     if(!response.ok)throw new Error('Catalog request failed ('+response.status+').');
-    const data=await response.json() as {items?:MenuItem[];modifier_groups?:ModifierGroup[]};
+    const data=await response.json() as {categories?:MenuCategory[];items?:MenuItem[];modifier_groups?:ModifierGroup[]};
+    menuCategories=Array.isArray(data.categories)?data.categories:[];
     menu=Array.isArray(data.items)?data.items:[];modifierGroups=Array.isArray(data.modifier_groups)?data.modifier_groups:[];
     renderOrders();
   };
@@ -305,10 +308,15 @@ export function mountPosApplication(root: HTMLElement): () => void {
     const fields=doc.createElement('div');fields.className='pos-order-fields';
     for(const [labelText,control] of [['Order type',orderType],['Table',table],['Order notes',notes]] as const){const label=doc.createElement('label');label.textContent=labelText;label.append(control);fields.append(label);}
     orderPane.append(fields);
-    const menuPanel=doc.createElement('div');menuPanel.className='pos-grid pos-menu-grid';
+    const menuPanel=doc.createElement('section');menuPanel.className='pos-menu-browser';
+    const searchLabel=doc.createElement('label');searchLabel.className='pos-menu-search-label';searchLabel.textContent='Search menu';
+    const menuSearch=doc.createElement('input');menuSearch.type='search';menuSearch.placeholder='Search item name, description or SKU';menuSearch.setAttribute('aria-label','Search menu items');searchLabel.append(menuSearch);
+    const categoryNav=doc.createElement('div');categoryNav.className='pos-menu-category-nav';categoryNav.setAttribute('role','group');categoryNav.setAttribute('aria-label','Filter menu by category');
+    const menuItemsGrid=doc.createElement('div');menuItemsGrid.className='pos-grid pos-menu-grid';
     const cartPanel=doc.createElement('section');cartPanel.className='pos-card pos-cart';
     const modifierPicker=doc.createElement('section');modifierPicker.className='pos-card';modifierPicker.hidden=true;
-    menuPanel.append(modifierPicker);
+    menuPanel.append(searchLabel,categoryNav,modifierPicker,menuItemsGrid);
+    let activeCategoryId:string|null=null;
     let pendingModifierItem:MenuItem|undefined;
     let pendingModifierIds=new Set<string>();
     const renderCartView=()=>{
@@ -412,22 +420,43 @@ export function mountPosApplication(root: HTMLElement): () => void {
       cancel.addEventListener('click',()=>{pendingModifierItem=undefined;pendingModifierIds.clear();modifierPicker.hidden=true;});
       actions.append(add,cancel);modifierPicker.append(actions);
     };
-    for(const item of menu){
-      const button=doc.createElement('button');button.className='pos-card pos-menu-item';button.type='button';
-      const name=doc.createElement('strong');name.textContent=item.name;
-      const price=doc.createElement('small');price.textContent=formatMoney(item.price_minor)+' · Add to order';
-      button.append(name,price);button.setAttribute('aria-label','Customize '+item.name+' and add to order');
-      button.addEventListener('click',()=>{
-        const groups=modifierGroups.filter(group=>group.item_ids.includes(item.id));
-        if(!groups.length){
-          try{cart.addItem(item,modifierGroups,[]);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();}
-          catch(error){state.textContent=error instanceof Error?error.message:'Could not add item.';}
-          return;
-        }
-        pendingModifierItem=item;pendingModifierIds=new Set();renderModifierPicker();
-      });
-      menuPanel.append(button);
-    }
+    const renderMenuItems=()=>{
+      menuItemsGrid.replaceChildren();
+      const visibleItems=filterMenuItems(menu,activeCategoryId,menuSearch.value);
+      if(!visibleItems.length){
+        const empty=doc.createElement('p');empty.className='pos-menu-empty';
+        empty.textContent=menu.length?'No menu items match this search or category.':'No active menu items are available for this outlet.';
+        menuItemsGrid.append(empty);return;
+      }
+      for(const item of visibleItems){
+        const button=doc.createElement('button');button.className='pos-card pos-menu-item';button.type='button';
+        const name=doc.createElement('strong');name.textContent=item.name;
+        const price=doc.createElement('small');price.textContent=formatMoney(item.price_minor)+' · Add to order';
+        button.append(name,price);button.setAttribute('aria-label','Customize '+item.name+' and add to order');
+        button.addEventListener('click',()=>{
+          const groups=modifierGroups.filter(group=>group.item_ids.includes(item.id));
+          if(!groups.length){
+            try{cart.addItem(item,modifierGroups,[]);orderNotice=undefined;state.textContent='Drafts are stored locally and kitchen delivery is attempted over the restaurant LAN.';state.className='pos-status';renderCartView();}
+            catch(error){state.textContent=error instanceof Error?error.message:'Could not add item.';}
+            return;
+          }
+          pendingModifierItem=item;pendingModifierIds=new Set();renderModifierPicker();
+        });
+        menuItemsGrid.append(button);
+      }
+    };
+    const renderCategoryFilters=()=>{
+      categoryNav.replaceChildren();
+      const filters:Array<[string|null,string]>=[[null,'All items'],...menuCategories.map(category=>[category.id,category.name] as [string,string])];
+      for(const [categoryId,label] of filters){
+        const button=doc.createElement('button');button.type='button';button.className='pos-category-button';
+        button.textContent=label;button.setAttribute('aria-pressed',String(activeCategoryId===categoryId));
+        button.addEventListener('click',()=>{activeCategoryId=categoryId;renderCategoryFilters();renderMenuItems();});
+        categoryNav.append(button);
+      }
+    };
+    menuSearch.addEventListener('input',renderMenuItems);
+    renderCategoryFilters();renderMenuItems();
     const orderLayout=doc.createElement('div');orderLayout.className='pos-order-layout';orderLayout.append(menuPanel,cartPanel);orderPane.append(orderLayout);
     renderCartView();
     const savedPanel=doc.createElement('section');savedPanel.className='pos-card';
