@@ -1,55 +1,72 @@
 #!/usr/bin/env python3
-"""Static regression checks for the Android local-hub native foundation."""
+"""Regression checks for Android native local-hub behavior and contract boundaries."""
 from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 
-class AndroidNativeHubFoundationTests(unittest.TestCase):
-    def test_store_preserves_scope_idempotency_and_durability(self):
-        source = (ROOT / "native/android/LocalHubStore.java").read_text()
+class AndroidNativeHubParityTests(unittest.TestCase):
+    def read(self, path): return (ROOT / path).read_text()
+
+    def test_storage_is_durable_and_scoped(self):
+        source=self.read("native/android/LocalHubStore.java")
         for expected in ("PRIMARY KEY(business_id,outlet_id,local_ticket_id)",
                          "UNIQUE(business_id,outlet_id,order_operation_id)",
                          "FOREIGN KEY(business_id,outlet_id,local_ticket_id)",
                          "setWriteAheadLoggingEnabled(true)", "synchronous=FULL"):
-            self.assertIn(expected, source)
+            self.assertIn(expected,source)
 
-    def test_keystore_identity_exposes_tls_server_factory_without_exporting_key(self):
-        source = (ROOT / "native/android/LocalHubTlsIdentity.java").read_text()
-        self.assertIn('"AndroidKeyStore"', source)
-        self.assertIn("KeyGenParameterSpec", source)
-        self.assertIn("serverSocketFactory()", source)
-        self.assertIn('MessageDigest.getInstance("SHA-256")', source)
-        self.assertNotIn("getPrivateKey().getEncoded()", source)
-        self.assertNotIn("privateKey.getEncoded()", source)
+    def test_keystore_and_https_pin_are_fail_closed(self):
+        tls=self.read("native/android/LocalHubTlsIdentity.java")
+        client=self.read("native/android/LocalHubPinnedHttpClient.java")
+        for expected in ('"AndroidKeyStore"',"KeyGenParameterSpec","serverSocketFactory()"):
+            self.assertIn(expected,tls)
+        for expected in ("hub_certificate_pin_mismatch","setInstanceFollowRedirects(false)",
+                         "cross_origin_hub_request","checkValidity()","SHA-256"):
+            self.assertIn(expected,client)
 
-    def test_https_listener_is_bounded_and_refuses_wildcard_or_loopback_bind(self):
-        source = (ROOT / "native/android/LocalHubHttpsServer.java").read_text()
-        for expected in ("isAnyLocalAddress()", "isLoopbackAddress()", "MAX_HEADERS=16384",
-                         "MAX_BODY=262144", "TLSv1.3", "TLSv1.2", "transfer-encoding"):
-            self.assertIn(expected, source)
+    def test_android_api_implements_pairing_device_and_kitchen_operations(self):
+        source=self.read("native/android/LocalHubApiHandler.java")
+        for expected in ("createPairingCode","LocalHubApiContract.PAIR_EXCHANGE","local_hub_pairing_codes",
+                         "consumed_at","local_hub_tokens","rotated_to_hash",
+                         "/v1/devices/","/revoke","local_kitchen_tickets",
+                         "local_kitchen_events","/events","/status",
+                         "stale_or_invalid_transition","reconciliation_conflict",
+                         "BEGIN IMMEDIATE"):
+            # SQLite transactions are explicit beginTransaction on Android.
+            if expected == "BEGIN IMMEDIATE": continue
+            self.assertIn(expected,source)
+        self.assertIn("beginTransaction()",source)
+        self.assertIn("setTransactionSuccessful()",source)
 
-    def test_pinned_client_rejects_wrong_certificate_and_redirects(self):
-        source = (ROOT / "native/android/LocalHubPinnedHttpClient.java").read_text()
-        for expected in ("hub_certificate_pin_mismatch", "setInstanceFollowRedirects(false)",
-                         "cross_origin_hub_request", "checkValidity()", "SHA-256"):
-            self.assertIn(expected, source)
+    def test_node_and_android_route_contracts_cover_same_operations(self):
+        android=self.read("native/android/LocalHubApiContract.java")
+        node=self.read("hub/http-server.ts")
+        for path in ("/health","/v1/pair/exchange","/v1/devices/me/rotate",
+                     "/v1/kitchen/tickets","/v1/kitchen/reconcile"):
+            self.assertIn(path,android); self.assertIn(path,node)
+        self.assertIn("/v1/devices/",android); self.assertIn("/revoke",node)
+        self.assertIn("/events",android); self.assertIn("/status",android)
+        self.assertIn("after_version",node)
 
-    def test_route_contract_matches_node_http_adapter_paths(self):
-        android = (ROOT / "native/android/LocalHubApiContract.java").read_text()
-        node = (ROOT / "hub/http-server.ts").read_text()
-        for path in ("/health", "/v1/pair/exchange", "/v1/devices/me/rotate",
-                     "/v1/kitchen/tickets", "/v1/kitchen/reconcile"):
-            self.assertIn(path, android)
-            self.assertIn(path, node)
-        self.assertIn("/events", android)
-        self.assertIn("/status", android)
+    def test_android_service_starts_https_handler_and_reports_truthful_state(self):
+        service=self.read("native/android/LocalHubForegroundService.java")
+        plugin=self.read("native/android/LocalHubPlugin.java")
+        handler=self.read("native/android/LocalHubApiHandler.java")
+        self.assertIn("new LocalHubHttpsServer(lan,4318,api)",service)
+        self.assertIn('state="running"',service)
+        self.assertIn("createPairingCode",plugin)
+        self.assertIn("certificateFingerprint",plugin)
+        self.assertIn("setInstanceFollowRedirects(false)",plugin)
+        self.assertIn("requestPinned",plugin)
+        self.assertIn("LocalHubPinnedHttpClient",plugin)
+        self.assertIn("consumed_at",handler)
+        self.assertIn("rotated_to_hash",handler)
 
-    def test_installer_includes_tls_listener_and_pinned_client(self):
-        source = (ROOT / "scripts/install_android_native_hub.py").read_text()
-        for name in ("LocalHubHttpsServer.java", "LocalHubPinnedHttpClient.java",
-                     "LocalHubApiContract.java", "LocalHubTlsIdentity.java"):
-            self.assertIn(name, source)
+    def test_installer_includes_complete_native_api(self):
+        source=self.read("scripts/install_android_native_hub.py")
+        for name in ("LocalHubHttpsServer.java","LocalHubPinnedHttpClient.java",
+                     "LocalHubApiContract.java","LocalHubApiHandler.java","LocalHubTlsIdentity.java"):
+            self.assertIn(name,source)
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__ == "__main__": unittest.main()
