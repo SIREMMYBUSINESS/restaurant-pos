@@ -56,7 +56,7 @@ def main() -> int:
     text = gradle.read_text(encoding="utf-8")
     runner = 'testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"'
     if "testInstrumentationRunner" in text:
-        text = re.sub(r"testInstrumentationRunner\\s+['\\"][^'\\"]+['\\"]", runner, text, count=1)
+        text = re.sub(r'testInstrumentationRunner\s+"[^"]+"', runner, text, count=1)
     else:
         match = re.search(r"defaultConfig\s*\{", text)
         if not match:
