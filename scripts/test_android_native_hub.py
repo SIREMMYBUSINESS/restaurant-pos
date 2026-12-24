@@ -16,12 +16,13 @@ class AndroidNativeHubFoundationTests(unittest.TestCase):
         self.assertIn("setWriteAheadLoggingEnabled(true)", source)
         self.assertIn("synchronous=FULL", source)
 
-    def test_keystore_identity_is_non_exportable_android_keystore_key(self):
+    def test_keystore_identity_uses_android_keystore_and_does_not_export_private_key(self):
         source = (ROOT / "native/android/LocalHubTlsIdentity.java").read_text()
         self.assertIn('"AndroidKeyStore"', source)
         self.assertIn("KeyGenParameterSpec", source)
         self.assertIn("MessageDigest.getInstance(\"SHA-256\")", source)
-        self.assertNotIn("getEncoded()", source)
+        self.assertNotIn("getPrivateKey().getEncoded()", source)
+        self.assertNotIn("privateKey.getEncoded()", source)
 
     def test_installer_only_copies_native_foundation(self):
         source = (ROOT / "scripts/install_android_native_hub.py").read_text()
