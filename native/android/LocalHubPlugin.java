@@ -116,6 +116,28 @@ public final class LocalHubPlugin extends Plugin {
         }catch(Exception error){call.reject(error instanceof SecurityException?"Owner/manager authorization failed or hub is not running.":"Could not create a pairing code.");}
     }
 
+
+    @PluginMethod
+    public void requestPinned(PluginCall call) {
+        String hubUrl=call.getString("hubUrl","");
+        String fingerprint=call.getString("certificateFingerprint","");
+        String method=call.getString("method","GET");
+        String path=call.getString("path","");
+        String bearer=call.getString("bearerToken","");
+        String body=call.getString("body","");
+        try {
+            LocalHubPinnedHttpClient client=new LocalHubPinnedHttpClient(hubUrl,fingerprint);
+            byte[] payload=body.isEmpty()?null:body.getBytes(StandardCharsets.UTF_8);
+            LocalHubPinnedHttpClient.Result response=client.request(method,path,bearer.isEmpty()?null:bearer,payload);
+            JSObject result=new JSObject();
+            result.put("status",response.status);
+            result.put("body",response.bodyUtf8());
+            call.resolve(result);
+        } catch(Exception error) {
+            call.reject("Pinned local-hub request failed. Verify the QR fingerprint and LAN connection.");
+        }
+    }
+
     @PluginMethod
     public void stop(PluginCall call) {
         Intent service = new Intent(getContext(), LocalHubForegroundService.class);
