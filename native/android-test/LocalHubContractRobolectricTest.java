@@ -1,6 +1,7 @@
 package com.siremmybusiness.restaurantpos;
 
 import android.content.Context;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
@@ -31,8 +32,11 @@ public final class LocalHubContractRobolectricTest {
         handler = new LocalHubApiHandler(context);
         try (InputStream in = getClass().getClassLoader().getResourceAsStream("local-hub-contract.json")) {
             if (in == null) throw new IllegalStateException("shared local-hub contract fixture is missing");
-            byte[] bytes = in.readAllBytes();
-            JSONObject fixture = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            JSONObject fixture = new JSONObject(new String(out.toByteArray(), StandardCharsets.UTF_8));
             assertEquals("restaurant-pos-local-hub-v1", fixture.getString("contract"));
             expected = fixture.getJSONObject("expectedStatus");
         }
