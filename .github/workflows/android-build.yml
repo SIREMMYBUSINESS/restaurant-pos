@@ -16,6 +16,10 @@ on:
       - "scripts/test_android_manifest.py"
       - "scripts/install_android_native_hub.py"
       - "scripts/test_android_native_hub.py"
+      - "scripts/install_android_contract_tests.py"
+      - "native/android-test/**"
+      - "tests/fixtures/**"
+      - "tests/local-hub-shared-contract.test.ts"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
   push:
@@ -87,6 +91,9 @@ jobs:
       - name: Install Android local-hub native foundation
         run: python3 scripts/install_android_native_hub.py android
 
+      - name: Install shared Android contract tests
+        run: python3 scripts/install_android_contract_tests.py android
+
       - name: Harden Android manifest and enable QR camera permission
         run: python3 scripts/harden_android_manifest.py android/app/src/main/AndroidManifest.xml
 
@@ -94,7 +101,16 @@ jobs:
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug
+          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+
+      - name: Run shared Android contract tests on emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          script: cd android && ./gradlew --no-daemon connectedDebugAndroidTest
 
       - name: Publish installable debug APK
         uses: actions/upload-artifact@v7
