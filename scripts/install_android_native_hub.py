@@ -9,7 +9,7 @@ SOURCE = ROOT / "native" / "android"
 PACKAGE = Path("com") / "siremmybusiness" / "restaurantpos"
 FILES = (
     "LocalHubStore.java", "LocalHubTlsIdentity.java", "LocalHubHttpsServer.java",
-    "LocalHubPinnedHttpClient.java", "LocalHubApiContract.java",
+    "LocalHubPinnedHttpClient.java", "LocalHubApiContract.java", "LocalHubApiHandler.java",
     "LocalHubForegroundService.java", "LocalHubPlugin.java", "MainActivity.java",
 )
 
