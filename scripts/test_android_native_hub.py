@@ -27,7 +27,7 @@ class AndroidNativeHubParityTests(unittest.TestCase):
 
     def test_android_api_implements_pairing_device_and_kitchen_operations(self):
         source=self.read("native/android/LocalHubApiHandler.java")
-        for expected in ("createPairingCode","/v1/pair/exchange","local_hub_pairing_codes",
+        for expected in ("createPairingCode","LocalHubApiContract.PAIR_EXCHANGE","local_hub_pairing_codes",
                          "consumed_at","local_hub_tokens","rotated_to_hash",
                          "/v1/devices/","/revoke","local_kitchen_tickets",
                          "local_kitchen_events","/events","/status",
