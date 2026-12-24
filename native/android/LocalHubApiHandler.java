@@ -10,7 +10,7 @@ import org.json.JSONObject;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
-import java.util.Base64;
+import android.util.Base64;
 import java.util.UUID;
 
 /**
@@ -156,8 +156,8 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
  private JSONObject deviceJson(SQLiteDatabase db,String id)throws Exception{try(Cursor c=db.rawQuery("SELECT device_id,business_id,outlet_id,role,device_label FROM local_hub_devices WHERE device_id=?",new String[]{id})){if(!c.moveToFirst())throw new IllegalStateException("device_not_found");return new JSONObject().put("deviceId",c.getString(0)).put("businessId",c.getString(1)).put("outletId",c.getString(2)).put("role",c.getString(3)).put("deviceLabel",c.getString(4));}}
  private boolean validOrder(JSONObject o){if(o==null||!oneOf(o.optString("orderType"),"dine_in","takeaway","delivery"))return false;JSONArray lines=o.optJSONArray("lines");if(lines==null||lines.length()<1||lines.length()>100)return false;for(int i=0;i<lines.length();i++){JSONObject l=lines.optJSONObject(i);if(l==null||l.optString("itemId").isEmpty()||l.optString("name").isEmpty()||l.optInt("quantity")<1||l.optInt("quantity")>100000)return false;}return true;}
  private static String bearer(String h){if(h==null||!h.startsWith("Bearer "))return null;String v=h.substring(7);return v.matches("[A-Za-z0-9._~-]{32,256}")?v:null;}
- private String secret(){byte[] b=new byte[32];random.nextBytes(b);return Base64.getUrlEncoder().withoutPadding().encodeToString(b);}
- private static String hash(String s)throws Exception{byte[] d=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));StringBuilder b=new StringBuilder();for(byte x:d)b.append(String.format("%02x",x&255));return b.toString();}
+ private String secret(){byte[] b=new byte[32];random.nextBytes(b);return Base64.encodeToString(b,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);}
+ private static String hash(String s){try{byte[] d=MessageDigest.getInstance("SHA-256").digest(s.getBytes(StandardCharsets.UTF_8));StringBuilder b=new StringBuilder();for(byte x:d)b.append(String.format(java.util.Locale.ROOT,"%02x",x&255));return b.toString();}catch(Exception e){throw new IllegalStateException("sha256_unavailable",e);}}
  private static boolean uuid(String s){return s!=null&&s.matches("(?i)[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}");}
  private static boolean validRole(String s){return oneOf(s,ROLES);}
  private static boolean oneOf(String s,String...v){for(String x:v)if(x.equals(s))return true;return false;}
