@@ -1,0 +1,148 @@
+package com.siremmybusiness.restaurantpos;
+
+import android.content.Intent;
+import android.os.Build;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import org.json.JSONObject;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * Narrow Capacitor bridge. Hub start performs a fresh API PIN login and checks
+ * the server-derived role and outlet before starting the native service.
+ */
+@CapacitorPlugin(name = "LocalHub")
+public final class LocalHubPlugin extends Plugin {
+    @PluginMethod
+    public void start(PluginCall call) {
+        String apiBaseUrl = call.getString("apiBaseUrl", "");
+        String businessSlug = call.getString("businessSlug", "");
+        String staffUserId = call.getString("staffUserId", "");
+        String outletId = call.getString("outletId", "");
+        String pin = call.getString("pin", "");
+        String deviceLabel = call.getString("deviceLabel", "Local hub");
+        if (!pin.matches("[0-9]{6,12}") || businessSlug.isEmpty() ||
+            staffUserId.isEmpty() || outletId.isEmpty()) {
+            call.reject("A fresh 6–12 digit owner/manager PIN and outlet scope are required.");
+            return;
+        }
+        try {
+            URI base = URI.create(apiBaseUrl);
+            if (!"https".equalsIgnoreCase(base.getScheme()) || base.getHost() == null ||
+                base.getUserInfo() != null || base.getQuery() != null || base.getFragment() != null) {
+                call.reject("Hub authorization requires a valid HTTPS API address.");
+                return;
+            }
+            JSONObject login = new JSONObject();
+            login.put("business_slug", businessSlug);
+            login.put("staff_user_id", staffUserId);
+            login.put("outlet_id", outletId);
+            login.put("pin", pin);
+            login.put("device_label", deviceLabel);
+            JSONObject loginResult = postJson(apiBaseUrl.replaceAll("/+$", "") + "/auth/pin", login, null);
+            String token = loginResult.optString("token", "");
+            String deviceId = loginResult.optString("device_id", "");
+            if (token.isEmpty() || deviceId.isEmpty()) throw new SecurityException("staff_sign_in_failed");
+            JSONObject me = getJson(apiBaseUrl.replaceAll("/+$", "") + "/auth/me", token);
+            JSONObject staff = me.optJSONObject("staff");
+            String role = staff == null ? "" : staff.optString("role", "");
+            if (!("owner".equals(role) || "manager".equals(role)) ||
+                !outletId.equals(me.optString("outlet_id", "")) ||
+                !deviceId.equals(me.optString("device_id", ""))) {
+                throw new SecurityException("owner_manager_scope_required");
+            }
+            // Do not persist the PIN or API bearer token.
+            LocalHubTlsIdentity.ensureFingerprint();
+            Intent service = new Intent(getContext(), LocalHubForegroundService.class);
+            service.setAction(LocalHubForegroundService.ACTION_START);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) getContext().startForegroundService(service);
+            else getContext().startService(service);
+            JSObject result = new JSObject();
+            result.put("state", "starting");
+            result.put("message", "Service starting; LAN listener is not part of this build.");
+            call.resolve(result);
+        } catch (Exception error) {
+            call.reject(error instanceof SecurityException
+                ? "Owner/manager authorization failed. Check the PIN and outlet scope."
+                : "Local hub could not start. Check API connectivity and device support.");
+        }
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        Intent service = new Intent(getContext(), LocalHubForegroundService.class);
+        service.setAction(LocalHubForegroundService.ACTION_STOP);
+        getContext().startService(service);
+        JSObject result = new JSObject();
+        result.put("state", "stopping");
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void getStatus(PluginCall call) {
+        JSObject result = new JSObject();
+        result.put("state", LocalHubForegroundService.getState());
+        result.put("lastError", LocalHubForegroundService.getLastError());
+        result.put("lanHosting", false);
+        call.resolve(result);
+    }
+
+    private static JSONObject postJson(String address, JSONObject body, String bearer) throws Exception {
+        HttpURLConnection connection = open(address);
+        connection.setRequestMethod("POST");
+        connection.setDoOutput(true);
+        connection.setRequestProperty("Content-Type", "application/json");
+        if (bearer != null) connection.setRequestProperty("Authorization", "Bearer " + bearer);
+        byte[] bytes = body.toString().getBytes(StandardCharsets.UTF_8);
+        connection.setFixedLengthStreamingMode(bytes.length);
+        try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+        return readResponse(connection);
+    }
+
+    private static JSONObject getJson(String address, String bearer) throws Exception {
+        HttpURLConnection connection = open(address);
+        connection.setRequestMethod("GET");
+        connection.setRequestProperty("Authorization", "Bearer " + bearer);
+        return readResponse(connection);
+    }
+
+    private static HttpURLConnection open(String address) throws Exception {
+        URL url = URI.create(address).toURL();
+        HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+        connection.setConnectTimeout(8000);
+        connection.setReadTimeout(8000);
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        return connection;
+    }
+
+    private static JSONObject readResponse(HttpURLConnection connection) throws Exception {
+        try {
+            int status = connection.getResponseCode();
+            java.io.InputStream stream = status >= 200 && status < 300
+                ? connection.getInputStream() : connection.getErrorStream();
+            if (stream == null) throw new SecurityException("authorization_rejected");
+            byte[] bytes;
+            try (java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
+                byte[] buffer = new byte[2048];
+                int count;
+                while ((count = stream.read(buffer)) != -1) {
+                    if (output.size() + count > 65536) throw new SecurityException("authorization_response_too_large");
+                    output.write(buffer, 0, count);
+                }
+                bytes = output.toByteArray();
+            }
+            if (status < 200 || status >= 300) throw new SecurityException("authorization_rejected");
+            return new JSONObject(new String(bytes, StandardCharsets.UTF_8));
+        } finally {
+            connection.disconnect();
+        }
+    }
+}
