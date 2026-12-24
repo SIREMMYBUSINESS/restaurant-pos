@@ -22,7 +22,8 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
  private final LocalHubStore store;
  private final SecureRandom random=new SecureRandom();
  private static final String[] ROLES={"owner","manager","cashier","waiter","kitchen"};
- public LocalHubApiHandler(Context context){store=new LocalHubStore(context);ensureSchema();}\n public void close(){store.close();}
+ public LocalHubApiHandler(Context context){store=new LocalHubStore(context);ensureSchema();}
+ public void close(){store.close();}
  private void ensureSchema(){
   SQLiteDatabase db=store.getWritableDatabase();
   db.execSQL("CREATE TABLE IF NOT EXISTS local_hub_pairing_codes(code_hash TEXT PRIMARY KEY,business_id TEXT NOT NULL,outlet_id TEXT NOT NULL,role TEXT NOT NULL,device_label TEXT NOT NULL,created_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,attempts INTEGER NOT NULL DEFAULT 0,consumed_at INTEGER)");
