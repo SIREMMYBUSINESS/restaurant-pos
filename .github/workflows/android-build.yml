@@ -17,6 +17,7 @@ on:
       - "scripts/install_android_native_hub.py"
       - "scripts/test_android_native_hub.py"
       - "scripts/install_android_contract_tests.py"
+      - "scripts/test_android_contract_installer.py"
       - "native/android-test/**"
       - "tests/fixtures/**"
       - "tests/local-hub-shared-contract.test.ts"
@@ -78,7 +79,7 @@ jobs:
         run: |
           npm run typecheck
           npm run test
-          python3 -m unittest scripts/test_android_manifest.py scripts/test_android_native_hub.py
+          python3 -m unittest scripts/test_android_manifest.py scripts/test_android_native_hub.py scripts/test_android_contract_installer.py
           python3 scripts/validate_schema.py
           npm run build:pos
 
