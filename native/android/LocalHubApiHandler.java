@@ -39,7 +39,17 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
   SQLiteDatabase db=store.getWritableDatabase();db.execSQL("INSERT INTO local_hub_pairing_codes(code_hash,business_id,outlet_id,role,device_label,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",new Object[]{hash(code),businessId,outletId,role,safe,now,expires});
   JSONObject out=new JSONObject();out.put("code",code);out.put("businessId",businessId);out.put("outletId",outletId);out.put("role",role);out.put("deviceLabel",safe);out.put("expiresAt",iso(expires));return out;
  }
- @Override public LocalHubHttpsServer.Response handle(LocalHubHttpsServer.Request request)throws Exception{
+ @Override public LocalHubHttpsServer.Response handle(LocalHubHttpsServer.Request request){
+  try{return dispatch(request);}catch(Exception error){
+   String message=error.getMessage()==null?"local_hub_unavailable":error.getMessage();
+   int status=("role_forbidden".equals(message)?403:("ticket_not_found".equals(message)||"device_not_found".equals(message)?404:
+    ("unauthorized".equals(message)||"invalid_pairing_code".equals(message)?401:
+     (message.contains("conflict")||message.contains("stale_or_invalid_transition")?409:
+      (error instanceof JSONException||error instanceof IllegalArgumentException?400:500))));
+   return error(status,status==500?"local_hub_unavailable":message);
+  }
+ }
+ private LocalHubHttpsServer.Response dispatch(LocalHubHttpsServer.Request request)throws Exception{
   String method=request.method,path=request.target;int q=path.indexOf('?');String query=q<0?"":path.substring(q+1);if(q>=0)path=path.substring(0,q);
   JSONObject body=new JSONObject(request.body.length==0?"{}":new String(request.body,StandardCharsets.UTF_8));
   if("GET".equals(method)&&LocalHubApiContract.HEALTH.equals(path))return json(200,new JSONObject().put("status","ok").put("service","restaurant-pos-local-kitchen-hub"));
