@@ -1,7 +1,8 @@
 package com.siremmybusiness.restaurantpos;
 
 import android.content.Context;
-import android.test.InstrumentationTestCase;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -9,18 +10,24 @@ import java.util.HashMap;
 import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
+import org.junit.After;
+import org.junit.Before;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertTrue;
 
 /** Runs the same HTTP status fixtures as the Node contract test against the Android handler. */
-public final class LocalHubContractInstrumentationTest extends InstrumentationTestCase {
+@RunWith(AndroidJUnit4.class)
+public final class LocalHubContractInstrumentationTest {
     private LocalHubApiHandler handler;
     private JSONObject expected;
 
-    @Override protected void setUp() throws Exception {
-        super.setUp();
-        Context context=getInstrumentation().getTargetContext();
+    @Before public void setUp() throws Exception {
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         context.deleteDatabase("restaurant-pos-local-hub.db");
         handler=new LocalHubApiHandler(context);
-        try(InputStream in=getInstrumentation().getContext().getAssets().open("local-hub-contract.json")) {
+        try(InputStream in=InstrumentationRegistry.getInstrumentation().getContext().getAssets().open("local-hub-contract.json")) {
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             byte[] buffer=new byte[4096]; int n;
             while((n=in.read(buffer))!=-1) out.write(buffer,0,n);
@@ -30,10 +37,9 @@ public final class LocalHubContractInstrumentationTest extends InstrumentationTe
         }
     }
 
-    @Override protected void tearDown() throws Exception {
+    @After public void tearDown() throws Exception {
         if(handler!=null) handler.close();
-        getInstrumentation().getTargetContext().deleteDatabase("restaurant-pos-local-hub.db");
-        super.tearDown();
+        InstrumentationRegistry.getInstrumentation().getTargetContext().deleteDatabase("restaurant-pos-local-hub.db");
     }
 
     private LocalHubHttpsServer.Response call(String method,String path,String token,JSONObject body) throws Exception {
@@ -53,7 +59,7 @@ public final class LocalHubContractInstrumentationTest extends InstrumentationTe
         return json(response).getString("token");
     }
 
-    public void testSharedContractScenarios() throws Exception {
+    @Test public void sharedContractScenarios() throws Exception {
         assertEquals(expected.getInt("health"),call("GET","/health",null,null).status);
         JSONObject waiterCode=handler.createPairingCode("biz-a","outlet-a","waiter","Waiter POS",180);
         String code=waiterCode.getString("code");
