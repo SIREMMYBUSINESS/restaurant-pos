@@ -174,9 +174,25 @@ export async function scanPairingQr(
 ): Promise<() => void> {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('camera_unavailable_use_manual_code');
   const detector = barcodeDetector();
-  const stream = await navigator.mediaDevices.getUserMedia({
-    audio: false, video: { facingMode: { ideal: 'environment' } },
-  });
+  let stream: MediaStream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: 'environment' } },
+    });
+  } catch (error) {
+    const name = error && typeof error === 'object' && 'name' in error
+      ? String((error as { name: unknown }).name) : '';
+    if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+      throw new Error('Camera permission denied. Allow Camera for Restaurant POS in Android Settings, then try scanning again.');
+    }
+    if (name === 'SecurityError') {
+      throw new Error('Camera access is blocked because the app is not running in a secure context. Reinstall the current HTTPS-enabled POS build.');
+    }
+    if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+      throw new Error('No camera was found. Enter the one-time pairing code manually.');
+    }
+    throw error;
+  }
   video.srcObject = stream;
   await video.play();
   let stopped = false;
