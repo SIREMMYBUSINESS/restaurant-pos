@@ -56,7 +56,7 @@ def main() -> int:
 
     text = gradle.read_text(encoding="utf-8")
     if "unitTests.includeAndroidResources" not in text:
-        match = re.search(r"android\\s*\\{", text)
+        match = re.search(r"android\s*\{", text)
         if not match:
             raise SystemExit("could not locate android block in app/build.gradle")
         text = text[:match.end()] + (
@@ -70,7 +70,7 @@ def main() -> int:
         '    testImplementation "org.robolectric:robolectric:4.14.1"\n'
     )
     if ROBOLECTRIC_MARKER not in text:
-        match = re.search(r"dependencies\\s*\\{", text)
+        match = re.search(r"dependencies\s*\{", text)
         if not match:
             raise SystemExit("could not locate dependencies block in app/build.gradle")
         text = text[:match.end()] + "\n" + dependencies + text[match.end():]
