@@ -43,10 +43,13 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
  @Override public LocalHubHttpsServer.Response handle(LocalHubHttpsServer.Request request){
   try{return dispatch(request);}catch(Exception error){
    String message=error.getMessage()==null?"local_hub_unavailable":error.getMessage();
-   int status=("role_forbidden".equals(message)?403:("ticket_not_found".equals(message)||"device_not_found".equals(message)?404:
-    ("unauthorized".equals(message)||"invalid_pairing_code".equals(message)?401:
-     (message.contains("conflict")||message.contains("stale_or_invalid_transition")?409:
-      (error instanceof JSONException||error instanceof IllegalArgumentException?400:500))));
+   int status;
+   if("role_forbidden".equals(message)) status=403;
+   else if("ticket_not_found".equals(message)||"device_not_found".equals(message)) status=404;
+   else if("unauthorized".equals(message)||"invalid_pairing_code".equals(message)) status=401;
+   else if(message.contains("conflict")||message.contains("stale_or_invalid_transition")) status=409;
+   else if(error instanceof JSONException||error instanceof IllegalArgumentException) status=400;
+   else status=500;
    return error(status,status==500?"local_hub_unavailable":message);
   }
  }
