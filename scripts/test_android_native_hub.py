@@ -57,7 +57,7 @@ class AndroidNativeHubParityTests(unittest.TestCase):
         self.assertIn('state="running"',service)
         self.assertIn("createPairingCode",plugin)
         self.assertIn("certificateFingerprint",plugin)
-        self.assertIn("setInstanceFollowRedirects(false)",plugin)
+        self.assertIn("setInstanceFollowRedirects(false)",plugin)\n        self.assertIn("requestPinned",plugin)\n        self.assertIn("LocalHubPinnedHttpClient",plugin)
         self.assertIn("consumed_at",handler)
         self.assertIn("rotated_to_hash",handler)
 
