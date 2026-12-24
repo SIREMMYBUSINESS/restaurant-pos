@@ -6,6 +6,7 @@ on:
       - "client/**"
       - "src/**"
       - "hub/**"
+      - "native/android/**"
       - "capacitor.config.ts"
       - "package.json"
       - "package-lock.json"
@@ -13,6 +14,8 @@ on:
       - "index.html"
       - "scripts/harden_android_manifest.py"
       - "scripts/test_android_manifest.py"
+      - "scripts/install_android_native_hub.py"
+      - "scripts/test_android_native_hub.py"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
   push:
@@ -21,12 +24,14 @@ on:
       - "client/**"
       - "src/**"
       - "hub/**"
+      - "native/android/**"
       - "capacitor.config.ts"
       - "package.json"
       - "package-lock.json"
       - "vite.config.ts"
       - "index.html"
       - "scripts/harden_android_manifest.py"
+      - "scripts/install_android_native_hub.py"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
 
@@ -60,8 +65,6 @@ jobs:
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
         with:
-          # The legacy `tools` SDK package was removed from Google's repository.
-          # Install only the supported platform-tools package required by this build.
           packages: platform-tools
 
       - name: Install JavaScript dependencies
@@ -71,7 +74,7 @@ jobs:
         run: |
           npm run typecheck
           npm run test
-          python3 -m unittest scripts/test_android_manifest.py
+          python3 -m unittest scripts/test_android_manifest.py scripts/test_android_native_hub.py
           python3 scripts/validate_schema.py
           npm run build:pos
 
@@ -80,6 +83,9 @@ jobs:
 
       - name: Sync web assets and native plugins
         run: npx cap sync android
+
+      - name: Install Android local-hub native foundation
+        run: python3 scripts/install_android_native_hub.py android
 
       - name: Harden Android manifest and enable QR camera permission
         run: python3 scripts/harden_android_manifest.py android/app/src/main/AndroidManifest.xml
