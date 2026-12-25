@@ -43,7 +43,8 @@ export function mountLocalHubAdministration(root: HTMLElement, onBack: () => voi
   let expiryTimer: number | undefined;
   const section = element(doc, 'section');
   section.setAttribute('aria-labelledby', 'local-hub-admin-title');
-  section.append(element(doc, 'h2', 'Local hub administration'));
+  const title = element(doc, 'h2', 'Local hub administration'); title.id = 'local-hub-admin-title';
+  section.append(title);
   const back = element(doc, 'button', 'Back to device pairing');
   back.type = 'button'; back.addEventListener('click', onBack); section.append(back);
 
