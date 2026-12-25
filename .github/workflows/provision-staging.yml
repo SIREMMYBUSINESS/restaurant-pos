@@ -52,7 +52,7 @@ jobs:
         run: |
           set -euo pipefail
           npx wrangler deploy --config .staging-tmp/wrangler.toml 2>&1 | tee .staging-tmp/deploy.log
-          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.workers\\.dev' .staging-tmp/deploy.log | head -n 1 || true)"
+          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\.workers\.dev' .staging-tmp/deploy.log | head -n 1 || true)"
           if [[ -z "$worker_url" ]]; then
             echo "Could not automatically identify the workers.dev URL; inspect the deploy output above."
             exit 1
