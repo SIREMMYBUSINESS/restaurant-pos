@@ -105,6 +105,7 @@ public final class LocalHubPlugin extends Plugin {
             if(!("owner".equals(actorRole)||"manager".equals(actorRole))||!outletId.equals(me.optString("outlet_id",""))||
                !deviceId.equals(me.optString("device_id",""))||businessId.isEmpty())
                 throw new SecurityException("owner_manager_scope_required");
+            if("manager".equals(actorRole)&&("owner".equals(role)||"manager".equals(role)))throw new SecurityException("manager_cannot_issue_privileged_device");
             JSONObject code=LocalHubForegroundService.createPairingCode(businessId,outletId,role,label,ttl);
             String fingerprint=LocalHubTlsIdentity.ensureFingerprint();
             JSONObject bootstrap=new JSONObject().put("hubUrl",LocalHubForegroundService.getHubUrl())
