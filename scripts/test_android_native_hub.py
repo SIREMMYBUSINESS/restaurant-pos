@@ -16,6 +16,13 @@ class AndroidNativeHubParityTests(unittest.TestCase):
                          "setWriteAheadLoggingEnabled(true)", "synchronous=FULL"):
             self.assertIn(expected,source)
 
+    def test_database_configuration_executes_result_returning_pragmas_as_queries(self):
+        source=self.read("native/android/LocalHubStore.java")
+        self.assertIn('db.rawQuery("PRAGMA synchronous=FULL", null)',source)
+        self.assertIn('db.rawQuery("PRAGMA busy_timeout=5000", null)',source)
+        self.assertNotIn('db.execSQL("PRAGMA synchronous=FULL")',source)
+        self.assertNotIn('db.execSQL("PRAGMA busy_timeout=5000")',source)
+
     def test_keystore_and_https_pin_are_fail_closed(self):
         tls=self.read("native/android/LocalHubTlsIdentity.java")
         client=self.read("native/android/LocalHubPinnedHttpClient.java")

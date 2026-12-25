@@ -37,6 +37,11 @@ on:
       - "index.html"
       - "scripts/harden_android_manifest.py"
       - "scripts/install_android_native_hub.py"
+      - "scripts/install_android_contract_tests.py"
+      - "scripts/test_android_contract_installer.py"
+      - "native/android-test/**"
+      - "tests/fixtures/**"
+      - "tests/local-hub-shared-contract.test.ts"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
 
@@ -102,18 +107,20 @@ jobs:
         working-directory: android
         run: |
           chmod +x ./gradlew
-          ./gradlew --no-daemon assembleDebug assembleDebugAndroidTest
+          ./gradlew --no-daemon assembleDebug
 
-      - name: Run shared Android contract tests on emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
+      - name: Run shared Android contract tests with Robolectric
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest --stacktrace
+
+      - name: Upload Robolectric JUnit diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          script: cd android && ./gradlew --no-daemon connectedDebugAndroidTest
+          name: android-robolectric-junit-diagnostics
+          path: android/app/build/test-results/testDebugUnitTest/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Publish installable debug APK
         uses: actions/upload-artifact@v7

@@ -22,8 +22,14 @@ public final class LocalHubStore extends SQLiteOpenHelper {
     public void onConfigure(SQLiteDatabase db) {
         super.onConfigure(db);
         db.setForeignKeyConstraintsEnabled(true);
-        db.execSQL("PRAGMA synchronous=FULL");
-        db.execSQL("PRAGMA busy_timeout=5000");
+        // These PRAGMAs return rows. SQLiteDatabase.execSQL rejects statements
+        // that produce a result set; execute them through rawQuery instead.
+        try (android.database.Cursor ignored = db.rawQuery("PRAGMA synchronous=FULL", null)) {
+            while (ignored.moveToNext()) { /* consume configuration result */ }
+        }
+        try (android.database.Cursor ignored = db.rawQuery("PRAGMA busy_timeout=5000", null)) {
+            while (ignored.moveToNext()) { /* consume configuration result */ }
+        }
     }
 
     @Override
