@@ -64,7 +64,7 @@ export function mountLocalHubAdministration(root: HTMLElement, onBack: () => voi
     input.name = name; input.type = type; input.required = true; input.autocomplete = autocomplete;
     label.append(input); form.append(label); fields[name] = input;
   };
-  addInput('apiBaseUrl', 'Cloud POS API HTTPS address', 'url', 'url');
+  addInput('apiBaseUrl', 'Cloud POS API HTTPS address', 'url', 'off');
   addInput('businessSlug', 'Business slug');
   addInput('staffUserId', 'Owner / manager staff user ID');
   addInput('outletId', 'Outlet ID');
