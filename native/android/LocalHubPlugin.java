@@ -117,6 +117,57 @@ public final class LocalHubPlugin extends Plugin {
     }
 
 
+
+    @PluginMethod
+    public void listDevices(PluginCall call) {
+        try {
+            JSONObject admin=authorizeAdmin(call);
+            JSONObject devices=LocalHubForegroundService.listDevices(admin.getString("businessId"),admin.getString("outletId"));
+            call.resolve(new JSObject(devices.toString()));
+        } catch(Exception error) {
+            call.reject(error instanceof SecurityException?"Owner/manager authorization failed. Check the PIN and outlet scope.":"Could not list paired devices. Ensure the local hub is running.");
+        }
+    }
+
+    @PluginMethod
+    public void revokeDevice(PluginCall call) {
+        try {
+            JSONObject admin=authorizeAdmin(call);
+            String deviceId=call.getString("deviceId","");
+            JSONObject result=LocalHubForegroundService.revokeDevice(admin.getString("businessId"),admin.getString("outletId"),admin.getString("role"),deviceId);
+            call.resolve(new JSObject(result.toString()));
+        } catch(Exception error) {
+            call.reject(error instanceof SecurityException?"Owner/manager authorization failed or this role cannot revoke that device.":"Could not revoke the device. Ensure the hub is running and the device belongs to this outlet.");
+        }
+    }
+
+    /** Fresh cloud PIN verification for every privileged hub-administration operation. */
+    private JSONObject authorizeAdmin(PluginCall call) throws Exception {
+        String apiBaseUrl=call.getString("apiBaseUrl","");
+        String businessSlug=call.getString("businessSlug","");
+        String staffUserId=call.getString("staffUserId","");
+        String outletId=call.getString("outletId","");
+        String pin=call.getString("pin","");
+        if(!pin.matches("[0-9]{6,12}")||businessSlug.isEmpty()||staffUserId.isEmpty()||outletId.isEmpty())
+            throw new SecurityException("owner_manager_scope_required");
+        URI base=URI.create(apiBaseUrl);
+        if(!"https".equalsIgnoreCase(base.getScheme())||base.getHost()==null||base.getUserInfo()!=null||base.getQuery()!=null||base.getFragment()!=null)
+            throw new SecurityException("invalid_api_url");
+        JSONObject login=new JSONObject().put("business_slug",businessSlug).put("staff_user_id",staffUserId)
+            .put("outlet_id",outletId).put("pin",pin).put("device_label","Local hub administration");
+        JSONObject signed=postJson(apiBaseUrl.replaceAll("/+$","")+"/auth/pin",login,null);
+        String token=signed.optString("token",""),deviceId=signed.optString("device_id","");
+        if(token.isEmpty()||deviceId.isEmpty())throw new SecurityException("staff_sign_in_failed");
+        JSONObject me=getJson(apiBaseUrl.replaceAll("/+$","")+"/auth/me",token);
+        JSONObject staff=me.optJSONObject("staff");
+        String actorRole=staff==null?"":staff.optString("role","");
+        String businessId=me.optString("business_id",staff==null?"":staff.optString("business_id",""));
+        if(!("owner".equals(actorRole)||"manager".equals(actorRole))||!outletId.equals(me.optString("outlet_id",""))||
+           !deviceId.equals(me.optString("device_id",""))||businessId.isEmpty())
+            throw new SecurityException("owner_manager_scope_required");
+        return new JSONObject().put("businessId",businessId).put("outletId",outletId).put("role",actorRole);
+    }
+
     @PluginMethod
     public void requestPinned(PluginCall call) {
         String hubUrl=call.getString("hubUrl","");
