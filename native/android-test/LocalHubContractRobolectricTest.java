@@ -135,4 +135,52 @@ public final class LocalHubContractRobolectricTest {
         assertEquals(expected.getInt("revokedTokenRejected"),
             call("GET", "/v1/kitchen/tickets", waiterToken, null).status);
     }
+
+    @Test public void administrationListsRevokesAndRegeneratesCodes() throws Exception {
+        JSONObject staleCode = handler.createPairingCode("biz-a", "outlet-a", "waiter", "Old Waiter", 180);
+        JSONObject freshCode = handler.createPairingCode("biz-a", "outlet-a", "kitchen", "Kitchen Display", 180);
+        assertEquals(401, call("POST", "/v1/pair/exchange", null,
+            new JSONObject().put("pairingCode", staleCode.getString("code"))).status);
+        LocalHubHttpsServer.Response paired = call("POST", "/v1/pair/exchange", null,
+            new JSONObject().put("pairingCode", freshCode.getString("code")));
+        assertEquals(201, paired.status);
+        JSONObject device = json(paired).getJSONObject("device");
+        String deviceId = device.getString("deviceId");
+
+        JSONObject listed = handler.listDevices("biz-a", "outlet-a");
+        assertEquals(1, listed.getJSONArray("devices").length());
+        assertEquals(deviceId, listed.getJSONArray("devices").getJSONObject(0).getString("deviceId"));
+        assertEquals("Kitchen Display", listed.getJSONArray("devices").getJSONObject(0).getString("deviceLabel"));
+
+        JSONObject revoked = handler.revokeDevice("biz-a", "outlet-a", "owner", deviceId);
+        assertEquals("revoked", revoked.getString("status"));
+        assertEquals(401, call("GET", "/v1/kitchen/tickets", json(paired).getString("token"), null).status);
+        assertEquals(1, handler.listDevices("biz-a", "outlet-a").getJSONArray("devices").length());
+        assertTrue(handler.listDevices("biz-a", "outlet-a").getJSONArray("devices")
+            .getJSONObject(0).has("revokedAt"));
+    }
+
+    @Test public void managerCannotRevokeOwnerOrManagerDevices() throws Exception {
+        JSONObject ownerCode = handler.createPairingCode("biz-a", "outlet-a", "owner", "Owner", 180);
+        JSONObject ownerPair = json(call("POST", "/v1/pair/exchange", null,
+            new JSONObject().put("pairingCode", ownerCode.getString("code"))));
+        JSONObject managerCode = handler.createPairingCode("biz-a", "outlet-a", "manager", "Manager", 180);
+        JSONObject managerPair = json(call("POST", "/v1/pair/exchange", null,
+            new JSONObject().put("pairingCode", managerCode.getString("code"))));
+        try {
+            handler.revokeDevice("biz-a", "outlet-a", "manager",
+                ownerPair.getJSONObject("device").getString("deviceId"));
+            throw new AssertionError("manager must not revoke owner");
+        } catch (SecurityException expected) {
+            assertEquals("role_forbidden", expected.getMessage());
+        }
+        try {
+            handler.revokeDevice("biz-a", "outlet-a", "manager",
+                managerPair.getJSONObject("device").getString("deviceId"));
+            throw new AssertionError("manager must not revoke another manager");
+        } catch (SecurityException expected) {
+            assertEquals("role_forbidden", expected.getMessage());
+        }
+    }
+
 }

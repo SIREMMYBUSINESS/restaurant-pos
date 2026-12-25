@@ -37,8 +37,50 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
  public JSONObject createPairingCode(String businessId,String outletId,String role,String label,int ttlSeconds)throws Exception{
   if(!validRole(role)||businessId==null||businessId.trim().isEmpty()||businessId.length()>128||outletId==null||outletId.trim().isEmpty()||outletId.length()>128)throw new IllegalArgumentException("pairing_scope_invalid");
   String safe=safeLabel(label);int ttl=Math.max(30,Math.min(300,ttlSeconds));String code=secret();long now=System.currentTimeMillis(),expires=now+ttl*1000L;
-  SQLiteDatabase db=store.getWritableDatabase();db.execSQL("INSERT INTO local_hub_pairing_codes(code_hash,business_id,outlet_id,role,device_label,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",new Object[]{hash(code),businessId,outletId,role,safe,now,expires});
+  SQLiteDatabase db=store.getWritableDatabase();
+  // Regeneration invalidates every previously issued, unused code for this outlet.
+  db.execSQL("DELETE FROM local_hub_pairing_codes WHERE business_id=? AND outlet_id=? AND consumed_at IS NULL",new Object[]{businessId,outletId});
+  db.execSQL("INSERT INTO local_hub_pairing_codes(code_hash,business_id,outlet_id,role,device_label,created_at,expires_at) VALUES(?,?,?,?,?,?,?)",new Object[]{hash(code),businessId,outletId,role,safe,now,expires});
   JSONObject out=new JSONObject();out.put("code",code);out.put("businessId",businessId);out.put("outletId",outletId);out.put("role",role);out.put("deviceLabel",safe);out.put("expiresAt",iso(expires));return out;
+ }
+ /** List devices only after the native bridge has freshly verified an owner/manager PIN. */
+ public JSONObject listDevices(String businessId,String outletId)throws Exception{
+  JSONArray devices=new JSONArray();
+  try(Cursor c=store.getReadableDatabase().rawQuery(
+   "SELECT device_id,role,device_label,created_at,last_seen_at,revoked_at FROM local_hub_devices WHERE business_id=? AND outlet_id=? ORDER BY created_at DESC",
+   new String[]{businessId,outletId})){
+   while(c.moveToNext()){
+    JSONObject item=new JSONObject().put("deviceId",c.getString(0)).put("role",c.getString(1))
+     .put("deviceLabel",c.getString(2)).put("createdAt",iso(c.getLong(3)));
+    if(!c.isNull(4))item.put("lastSeenAt",iso(c.getLong(4)));else item.put("lastSeenAt",JSONObject.NULL);
+    if(!c.isNull(5))item.put("revokedAt",iso(c.getLong(5)));else item.put("revokedAt",JSONObject.NULL);
+    devices.put(item);
+   }
+  }
+  return new JSONObject().put("devices",devices);
+ }
+ /** Revoke a device and every token atomically, scoped to the freshly authorized outlet. */
+ public JSONObject revokeDevice(String businessId,String outletId,String actorRole,String deviceId)throws Exception{
+  if(!oneOf(actorRole,"owner","manager"))throw new SecurityException("role_forbidden");
+  if(deviceId==null||deviceId.length()>128)throw new IllegalArgumentException("device_id_invalid");
+  SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();
+  try{
+   String targetRole;boolean alreadyRevoked;
+   try(Cursor c=db.rawQuery("SELECT role,revoked_at FROM local_hub_devices WHERE device_id=? AND business_id=? AND outlet_id=?",
+       new String[]{deviceId,businessId,outletId})){
+    if(!c.moveToFirst())throw new IllegalStateException("device_not_found");
+    targetRole=c.getString(0);alreadyRevoked=!c.isNull(1);
+   }
+   if("manager".equals(actorRole)&&("owner".equals(targetRole)||"manager".equals(targetRole)))
+    throw new SecurityException("role_forbidden");
+   if(!alreadyRevoked){
+    long now=System.currentTimeMillis();
+    db.execSQL("UPDATE local_hub_devices SET revoked_at=? WHERE device_id=? AND business_id=? AND outlet_id=?",new Object[]{now,deviceId,businessId,outletId});
+    db.execSQL("UPDATE local_hub_tokens SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",new Object[]{now,deviceId});
+   }
+   db.setTransactionSuccessful();
+   return new JSONObject().put("status","revoked").put("deviceId",deviceId);
+  }finally{db.endTransaction();}
  }
  @Override public LocalHubHttpsServer.Response handle(LocalHubHttpsServer.Request request){
   try{return dispatch(request);}catch(Exception error){

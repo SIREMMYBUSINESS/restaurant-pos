@@ -45,6 +45,9 @@ class AndroidNativeHubParityTests(unittest.TestCase):
             self.assertIn(expected,source)
         self.assertIn("beginTransaction()",source)
         self.assertIn("setTransactionSuccessful()",source)
+        self.assertIn("public JSONObject listDevices",source)
+        self.assertIn("public JSONObject revokeDevice",source)
+        self.assertIn("DELETE FROM local_hub_pairing_codes",source)
 
     def test_node_and_android_route_contracts_cover_same_operations(self):
         android=self.read("native/android/LocalHubApiContract.java")
@@ -69,6 +72,21 @@ class AndroidNativeHubParityTests(unittest.TestCase):
         self.assertIn("LocalHubPinnedHttpClient",plugin)
         self.assertIn("consumed_at",handler)
         self.assertIn("rotated_to_hash",handler)
+        self.assertIn("listDevices",plugin)
+        self.assertIn("revokeDevice",plugin)
+        self.assertIn("authorizeAdmin",plugin)
+        self.assertIn("manager_cannot_issue_privileged_device",plugin)
+        self.assertIn("manager",handler)
+        self.assertIn("return START_STICKY",service)
+
+    def test_hub_admin_ui_is_connected_to_native_bridge(self):
+        ui=self.read("client/local-hub-admin.ts")
+        shell=self.read("client/app-shell.ts")
+        for expected in ("Start Hub","Stop Hub","getStatus","createPairingCode","QRCode.toDataURL",
+                         "listDevices","revokeDevice","expiresAt","certificateFingerprint"):
+            self.assertIn(expected,ui)
+        self.assertIn("mountLocalHubAdministration",shell)
+        self.assertIn("Hub Administration",shell)
 
     def test_installer_includes_complete_native_api(self):
         source=self.read("scripts/install_android_native_hub.py")

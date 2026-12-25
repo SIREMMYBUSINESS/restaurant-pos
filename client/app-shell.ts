@@ -1,4 +1,5 @@
 import { CapacitorNativeSecureStorageBridge } from './native-secure-storage';
+import { mountLocalHubAdministration } from './local-hub-admin';
 import { DevicePairingClient, NativeDeviceCredentialStore, mountDevicePairingScreen, type PairedDevice } from './device-pairing';
 import { loginPosStaff, type PosStaffSession } from './pos-session';
 import { IndexedDbOrderOutbox } from './offline/order-outbox';
@@ -51,6 +52,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   const heading=doc.createElement('h1'); heading.textContent='Restaurant POS'; heading.className='pos-brand';
   const content=doc.createElement('section'); app.append(heading,content); root.replaceChildren(style,app);
   let disposed=false, pairing:DevicePairingClient|undefined, paired:PairedDevice|undefined;
+  let hubAdminCleanup:(()=>void)|undefined;
   let hubUrl='', apiBaseUrl='', businessSlug='', session:Session|undefined, host:Host|undefined;
   let menu:MenuItem[]=[], menuCategories:MenuCategory[]=[], modifierGroups:ModifierGroup[]=[], amendmentOutbox:IndexedDbAmendmentOutbox|undefined, proposalOutbox:IndexedDbProposalOutbox|undefined, proposalReconnectSync:ProposalReconnectSync|undefined;
   let currentSavedOrders:SavedOrder[]=[];
@@ -62,7 +64,7 @@ export function mountPosApplication(root: HTMLElement): () => void {
   let draftOrderType:SavedOrder['order_type']='takeaway',draftTable='',draftNotes='';
   let orderNotice:{message:string;pending:boolean}|undefined;
   let cart=new WaiterOrderCart();
-  const cleanup=()=>{disposed=true;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
+  const cleanup=()=>{disposed=true;hubAdminCleanup?.();hubAdminCleanup=undefined;stopKitchenRefresh();proposalReconnectSync?.stop();proposalReconnectSync=undefined;host?.stop();amendmentOutbox?.close();amendmentOutbox=undefined;proposalOutbox?.close();proposalOutbox=undefined;root.replaceChildren();};
   const status=(parent:HTMLElement,message:string, pending=false)=>{
     const node=doc.createElement('p');node.className=pending?'pos-status pos-pending':'pos-status';
     node.setAttribute('role','status');node.setAttribute('aria-live','polite');node.textContent=message;parent.append(node);return node;
@@ -73,10 +75,13 @@ export function mountPosApplication(root: HTMLElement): () => void {
   };
   const renderPairing=()=>{
     if(!CapacitorNativeSecureStorageBridge.isAvailable()){
-      content.replaceChildren();status(content,'Pairing and staff sign-in require the installed Android or iOS app with native secure storage. Browser storage is not used for bearer credentials.');return;
+      content.replaceChildren();status(content,'Pairing and hub administration require the installed Android or iOS app with native secure storage. Browser storage is not used for bearer credentials.');return;
     }
     const form=doc.createElement('form');form.append(Object.assign(doc.createElement('h2'),{textContent:'Pair this POS device'}));
-    const address=input(form,'Restaurant hub HTTPS address','hub','url');address.placeholder='https://restaurant-hub.local:4318';
+    const admin=doc.createElement('button');admin.type='button';admin.textContent='Hub Administration';
+    admin.addEventListener('click',()=>{hubAdminCleanup?.();hubAdminCleanup=mountLocalHubAdministration(content,()=>{hubAdminCleanup?.();hubAdminCleanup=undefined;renderPairing();});});
+    form.append(admin);
+    const address=input(form,'Restaurant hub HTTPS address','hub','url');address.placeholder='https://[hub LAN address]:4318';
     const pair=doc.createElement('button');pair.textContent='Continue to secure pairing';form.append(pair);
     const message=status(form,'Use the owner-issued one-time pairing code.');
     form.addEventListener('submit',event=>{
