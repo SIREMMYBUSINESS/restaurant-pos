@@ -1,0 +1,78 @@
+name: Provision Restaurant POS staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Confirm the target environment
+        required: true
+        type: choice
+        options:
+          - staging
+
+permissions:
+  contents: read
+
+concurrency:
+  group: restaurant-pos-staging-provision
+  cancel-in-progress: false
+
+jobs:
+  provision:
+    if: inputs.target == 'staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: staging
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      STAGING_D1_DATABASE_ID: ${{ vars.STAGING_D1_DATABASE_ID }}
+      STAGING_BUSINESS_NAME: ${{ vars.STAGING_BUSINESS_NAME }}
+      STAGING_BUSINESS_SLUG: ${{ vars.STAGING_BUSINESS_SLUG }}
+      STAGING_OWNER_NAME: ${{ vars.STAGING_OWNER_NAME }}
+      STAGING_OWNER_EMAIL: ${{ vars.STAGING_OWNER_EMAIL }}
+      STAGING_OWNER_PIN: ${{ secrets.STAGING_OWNER_PIN }}
+      STAGING_OUTLET_NAME: ${{ vars.STAGING_OUTLET_NAME }}
+      STAGING_OUTLET_CODE: ${{ vars.STAGING_OUTLET_CODE }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Validate staging configuration and prepare bootstrap files
+        run: node scripts/prepare-staging-bootstrap.mjs
+      - name: Apply staging D1 migrations
+        run: npx wrangler d1 migrations apply restaurant-pos-staging --remote --config .staging-tmp/wrangler.toml
+      - name: Create the initial staging business, outlet and owner
+        run: npx wrangler d1 execute restaurant-pos-staging --remote --config .staging-tmp/wrangler.toml --file .staging-tmp/bootstrap.sql
+      - name: Deploy the staging Worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deploy --config .staging-tmp/wrangler.toml 2>&1 | tee .staging-tmp/deploy.log
+          worker_url="$(grep -Eo 'https://[A-Za-z0-9.-]+\\.workers\\.dev' .staging-tmp/deploy.log | head -n 1 || true)"
+          if [[ -z "$worker_url" ]]; then
+            echo "Could not automatically identify the workers.dev URL; inspect the deploy output above."
+            exit 1
+          fi
+          echo "### Staging API" >> "$GITHUB_STEP_SUMMARY"
+          echo "- API base URL: $worker_url" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Health endpoint: $worker_url/health" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Business slug: $STAGING_BUSINESS_SLUG" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Outlet ID: outlet_main" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Owner staff ID: staff_owner" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Owner PIN: provisioned from the protected staging secret; value not displayed." >> "$GITHUB_STEP_SUMMARY"
+          for attempt in {1..12}; do
+            if curl --fail --silent --show-error "$worker_url/health"; then
+              echo
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "Staging Worker health check did not succeed."
+          exit 1
+      - name: Remove temporary credential material
+        if: always()
+        run: rm -rf .staging-tmp
