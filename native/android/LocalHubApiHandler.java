@@ -64,13 +64,16 @@ public final class LocalHubApiHandler implements LocalHubHttpsServer.RequestHand
   if(!oneOf(actorRole,"owner","manager"))throw new SecurityException("role_forbidden");
   if(deviceId==null||deviceId.length()>128)throw new IllegalArgumentException("device_id_invalid");
   SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();
-  try(Cursor c=db.rawQuery("SELECT role,revoked_at FROM local_hub_devices WHERE device_id=? AND business_id=? AND outlet_id=?",
-      new String[]{deviceId,businessId,outletId})){
-   if(!c.moveToFirst())throw new IllegalStateException("device_not_found");
-   String targetRole=c.getString(0);
+  try{
+   String targetRole;boolean alreadyRevoked;
+   try(Cursor c=db.rawQuery("SELECT role,revoked_at FROM local_hub_devices WHERE device_id=? AND business_id=? AND outlet_id=?",
+       new String[]{deviceId,businessId,outletId})){
+    if(!c.moveToFirst())throw new IllegalStateException("device_not_found");
+    targetRole=c.getString(0);alreadyRevoked=!c.isNull(1);
+   }
    if("manager".equals(actorRole)&&("owner".equals(targetRole)||"manager".equals(targetRole)))
     throw new SecurityException("role_forbidden");
-   if(c.isNull(1)){
+   if(!alreadyRevoked){
     long now=System.currentTimeMillis();
     db.execSQL("UPDATE local_hub_devices SET revoked_at=? WHERE device_id=? AND business_id=? AND outlet_id=?",new Object[]{now,deviceId,businessId,outletId});
     db.execSQL("UPDATE local_hub_tokens SET revoked_at=? WHERE device_id=? AND revoked_at IS NULL",new Object[]{now,deviceId});
