@@ -57,7 +57,7 @@ export function mountLocalHubAdministration(root: HTMLElement, onBack: () => voi
   const form = element(doc, 'form');
   form.append(element(doc, 'h3', 'Owner / manager authorization'));
   const fields: Record<string, HTMLInputElement> = {};
-  const addInput = (name: string, labelText: string, type = 'text', autocomplete = 'off') => {
+  const addInput = (name: string, labelText: string, type = 'text', autocomplete: HTMLInputElement['autocomplete'] = 'off') => {
     const label = element(doc, 'label', labelText);
     const input = element(doc, 'input');
     input.name = name; input.type = type; input.required = true; input.autocomplete = autocomplete;
