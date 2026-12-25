@@ -16,6 +16,11 @@ on:
       - "scripts/test_android_manifest.py"
       - "scripts/install_android_native_hub.py"
       - "scripts/test_android_native_hub.py"
+      - "scripts/install_android_contract_tests.py"
+      - "scripts/test_android_contract_installer.py"
+      - "native/android-test/**"
+      - "tests/fixtures/**"
+      - "tests/local-hub-shared-contract.test.ts"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
   push:
@@ -32,6 +37,11 @@ on:
       - "index.html"
       - "scripts/harden_android_manifest.py"
       - "scripts/install_android_native_hub.py"
+      - "scripts/install_android_contract_tests.py"
+      - "scripts/test_android_contract_installer.py"
+      - "native/android-test/**"
+      - "tests/fixtures/**"
+      - "tests/local-hub-shared-contract.test.ts"
       - ".github/workflows/android-build.yml"
       - "docs/android-device-build.md"
 
@@ -74,7 +84,7 @@ jobs:
         run: |
           npm run typecheck
           npm run test
-          python3 -m unittest scripts/test_android_manifest.py scripts/test_android_native_hub.py
+          python3 -m unittest scripts/test_android_manifest.py scripts/test_android_native_hub.py scripts/test_android_contract_installer.py
           python3 scripts/validate_schema.py
           npm run build:pos
 
@@ -87,6 +97,9 @@ jobs:
       - name: Install Android local-hub native foundation
         run: python3 scripts/install_android_native_hub.py android
 
+      - name: Install shared Android contract tests
+        run: python3 scripts/install_android_contract_tests.py android
+
       - name: Harden Android manifest and enable QR camera permission
         run: python3 scripts/harden_android_manifest.py android/app/src/main/AndroidManifest.xml
 
@@ -95,6 +108,19 @@ jobs:
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon assembleDebug
+
+      - name: Run shared Android contract tests with Robolectric
+        working-directory: android
+        run: ./gradlew --no-daemon testDebugUnitTest --stacktrace
+
+      - name: Upload Robolectric JUnit diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-robolectric-junit-diagnostics
+          path: android/app/build/test-results/testDebugUnitTest/**/*.xml
+          if-no-files-found: warn
+          retention-days: 7
 
       - name: Publish installable debug APK
         uses: actions/upload-artifact@v7

@@ -1,0 +1,20 @@
+{
+  "contract": "restaurant-pos-local-hub-v1",
+  "expectedStatus": {
+    "health": 200,
+    "pairExchange": 201,
+    "pairReplayRejected": 401,
+    "ticketPublish": 201,
+    "ticketPublishReplay": 200,
+    "ticketList": 200,
+    "kitchenTransition": 200,
+    "kitchenEventReplay": 200,
+    "staleTransitionRejected": 409,
+    "eventHistory": 200,
+    "reconciliation": 200,
+    "tokenRotation": 200,
+    "oldTokenRejected": 401,
+    "deviceRevocation": 200,
+    "revokedTokenRejected": 401
+  }
+}

@@ -66,12 +66,75 @@ public final class LocalHubPlugin extends Plugin {
             else getContext().startService(service);
             JSObject result = new JSObject();
             result.put("state", "starting");
-            result.put("message", "Service starting; LAN listener is not part of this build.");
+            result.put("message", "Secure local hub is starting.");
             call.resolve(result);
         } catch (Exception error) {
             call.reject(error instanceof SecurityException
                 ? "Owner/manager authorization failed. Check the PIN and outlet scope."
                 : "Local hub could not start. Check API connectivity and device support.");
+        }
+    }
+
+
+    @PluginMethod
+    public void createPairingCode(PluginCall call) {
+        String apiBaseUrl=call.getString("apiBaseUrl","");
+        String businessSlug=call.getString("businessSlug","");
+        String staffUserId=call.getString("staffUserId","");
+        String outletId=call.getString("outletId","");
+        String pin=call.getString("pin","");
+        String label=call.getString("deviceLabel","POS terminal");
+        String role=call.getString("role","waiter");
+        int ttl=call.getInt("ttlSeconds",180);
+        if(!pin.matches("[0-9]{6,12}")||businessSlug.isEmpty()||staffUserId.isEmpty()||outletId.isEmpty()||
+           !("owner".equals(role)||"manager".equals(role)||"cashier".equals(role)||"waiter".equals(role)||"kitchen".equals(role))){
+            call.reject("A valid owner/manager PIN, outlet and device role are required.");return;
+        }
+        try{
+            URI base=URI.create(apiBaseUrl);
+            if(!"https".equalsIgnoreCase(base.getScheme())||base.getHost()==null||base.getUserInfo()!=null||base.getQuery()!=null||base.getFragment()!=null)
+                throw new SecurityException("invalid_api_url");
+            JSONObject login=new JSONObject().put("business_slug",businessSlug).put("staff_user_id",staffUserId)
+                .put("outlet_id",outletId).put("pin",pin).put("device_label","Local hub administration");
+            JSONObject signed=postJson(apiBaseUrl.replaceAll("/+$","")+"/auth/pin",login,null);
+            String token=signed.optString("token",""),deviceId=signed.optString("device_id","");
+            if(token.isEmpty()||deviceId.isEmpty())throw new SecurityException("staff_sign_in_failed");
+            JSONObject me=getJson(apiBaseUrl.replaceAll("/+$","")+"/auth/me",token);
+            JSONObject staff=me.optJSONObject("staff");String actorRole=staff==null?"":staff.optString("role","");
+            String businessId=me.optString("business_id",staff==null?"":staff.optString("business_id",""));
+            if(!("owner".equals(actorRole)||"manager".equals(actorRole))||!outletId.equals(me.optString("outlet_id",""))||
+               !deviceId.equals(me.optString("device_id",""))||businessId.isEmpty())
+                throw new SecurityException("owner_manager_scope_required");
+            JSONObject code=LocalHubForegroundService.createPairingCode(businessId,outletId,role,label,ttl);
+            String fingerprint=LocalHubTlsIdentity.ensureFingerprint();
+            JSONObject bootstrap=new JSONObject().put("hubUrl",LocalHubForegroundService.getHubUrl())
+                .put("pairingCode",code.getString("code")).put("certificateFingerprint",fingerprint)
+                .put("expiresAt",code.getString("expiresAt"));
+            JSObject result=new JSObject();result.put("pairing",code);
+            result.put("certificateFingerprint",fingerprint);result.put("hubUrl",LocalHubForegroundService.getHubUrl());
+            result.put("qrPayload",bootstrap.toString());call.resolve(result);
+        }catch(Exception error){call.reject(error instanceof SecurityException?"Owner/manager authorization failed or hub is not running.":"Could not create a pairing code.");}
+    }
+
+
+    @PluginMethod
+    public void requestPinned(PluginCall call) {
+        String hubUrl=call.getString("hubUrl","");
+        String fingerprint=call.getString("certificateFingerprint","");
+        String method=call.getString("method","GET");
+        String path=call.getString("path","");
+        String bearer=call.getString("bearerToken","");
+        String body=call.getString("body","");
+        try {
+            LocalHubPinnedHttpClient client=new LocalHubPinnedHttpClient(hubUrl,fingerprint);
+            byte[] payload=body.isEmpty()?null:body.getBytes(StandardCharsets.UTF_8);
+            LocalHubPinnedHttpClient.Result response=client.request(method,path,bearer.isEmpty()?null:bearer,payload);
+            JSObject result=new JSObject();
+            result.put("status",response.status);
+            result.put("body",response.bodyUtf8());
+            call.resolve(result);
+        } catch(Exception error) {
+            call.reject("Pinned local-hub request failed. Verify the QR fingerprint and LAN connection.");
         }
     }
 
@@ -90,7 +153,9 @@ public final class LocalHubPlugin extends Plugin {
         JSObject result = new JSObject();
         result.put("state", LocalHubForegroundService.getState());
         result.put("lastError", LocalHubForegroundService.getLastError());
-        result.put("lanHosting", false);
+        result.put("lanHosting", "running".equals(LocalHubForegroundService.getState()));
+        result.put("hubUrl", LocalHubForegroundService.getHubUrl());
+        try { result.put("certificateFingerprint", LocalHubTlsIdentity.ensureFingerprint()); } catch (Exception ignored) { }
         call.resolve(result);
     }
 
