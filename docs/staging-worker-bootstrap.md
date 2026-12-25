@@ -5,6 +5,17 @@ Worker named `restaurant-pos-api-staging`, targets only the D1 database named
 `restaurant-pos-staging`, and runs only on manual dispatch against the GitHub
 `staging` environment.
 
+## TAKASHI VALOUR staging business
+
+The requested business display name is **TAKASHI VALOUR**. Use these values
+when configuring the GitHub `staging` environment:
+
+- `STAGING_BUSINESS_NAME`: `TAKASHI VALOUR`
+- `STAGING_BUSINESS_SLUG`: `takashi-valour` (proposed unique slug)
+
+The business identity is not provisioned until the staging workflow is
+manually run after the PR is merged and all protected settings are configured.
+
 ## One-time Cloudflare setup
 
 In the Cloudflare dashboard, create a D1 database named
@@ -26,8 +37,8 @@ In GitHub, open **Settings → Environments → staging** and configure:
 **Environment variables**
 - `CLOUDFLARE_ACCOUNT_ID`: 32-character Cloudflare account ID.
 - `STAGING_D1_DATABASE_ID`: UUID of the staging-only D1 database.
-- `STAGING_BUSINESS_NAME`: business display name.
-- `STAGING_BUSINESS_SLUG`: unique lowercase slug (2–80 letters, numbers or hyphens).
+- `STAGING_BUSINESS_NAME`: `TAKASHI VALOUR`.
+- `STAGING_BUSINESS_SLUG`: `takashi-valour`.
 - `STAGING_OWNER_NAME`: owner display name.
 - `STAGING_OWNER_EMAIL`: owner email (optional; set an empty value if unused).
 - `STAGING_OUTLET_NAME`: first outlet display name.
@@ -58,7 +69,7 @@ explicitly authorized operation.
 After a successful run, open the workflow's summary:
 
 - Cloud API address: the reported staging API base URL (the Worker URL).
-- Business slug: `STAGING_BUSINESS_SLUG`.
+- Business slug: `takashi-valour`.
 - Staff user ID: `staff_owner`.
 - Outlet ID: `outlet_main`.
 - PIN: the value stored in the protected `STAGING_OWNER_PIN` secret.
