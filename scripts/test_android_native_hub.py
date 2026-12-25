@@ -75,6 +75,8 @@ class AndroidNativeHubParityTests(unittest.TestCase):
         self.assertIn("listDevices",plugin)
         self.assertIn("revokeDevice",plugin)
         self.assertIn("authorizeAdmin",plugin)
+        self.assertIn("manager_cannot_issue_privileged_device",plugin)
+        self.assertIn("manager",handler)
         self.assertIn("return START_STICKY",service)
 
     def test_hub_admin_ui_is_connected_to_native_bridge(self):
