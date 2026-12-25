@@ -1,4 +1,5 @@
 import { CapacitorNativeSecureStorageBridge } from './native-secure-storage';
+import { mountLocalHubAdministration } from './local-hub-admin';
 import { DevicePairingClient, NativeDeviceCredentialStore, mountDevicePairingScreen, type PairedDevice } from './device-pairing';
 import { loginPosStaff, type PosStaffSession } from './pos-session';
 import { IndexedDbOrderOutbox } from './offline/order-outbox';
@@ -73,10 +74,13 @@ export function mountPosApplication(root: HTMLElement): () => void {
   };
   const renderPairing=()=>{
     if(!CapacitorNativeSecureStorageBridge.isAvailable()){
-      content.replaceChildren();status(content,'Pairing and staff sign-in require the installed Android or iOS app with native secure storage. Browser storage is not used for bearer credentials.');return;
+      content.replaceChildren();status(content,'Pairing and hub administration require the installed Android or iOS app with native secure storage. Browser storage is not used for bearer credentials.');return;
     }
     const form=doc.createElement('form');form.append(Object.assign(doc.createElement('h2'),{textContent:'Pair this POS device'}));
-    const address=input(form,'Restaurant hub HTTPS address','hub','url');address.placeholder='https://restaurant-hub.local:4318';
+    const admin=doc.createElement('button');admin.type='button';admin.textContent='Hub Administration';
+    admin.addEventListener('click',()=>mountLocalHubAdministration(content,renderPairing));
+    form.append(admin);
+    const address=input(form,'Restaurant hub HTTPS address','hub','url');address.placeholder='https://[hub LAN address]:4318';
     const pair=doc.createElement('button');pair.textContent='Continue to secure pairing';form.append(pair);
     const message=status(form,'Use the owner-issued one-time pairing code.');
     form.addEventListener('submit',event=>{
