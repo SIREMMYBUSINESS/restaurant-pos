@@ -16,8 +16,15 @@ public final class LocalHubForegroundService extends Service {
  public static String getState(){return state;}public static String getLastError(){return lastError;}public static String getHubUrl(){return hubUrl;}
  public static synchronized org.json.JSONObject createPairingCode(String business,String outlet,String role,String label,int ttl)throws Exception{
   if(!"running".equals(state)||api==null)throw new IllegalStateException("local_hub_not_running");
-  if(!"owner".equals(role)&&!"manager".equals(role))throw new SecurityException("role_forbidden");
   return api.createPairingCode(business,outlet,role,label,ttl);
+ }
+ public static synchronized org.json.JSONObject listDevices(String business,String outlet)throws Exception{
+  if(!"running".equals(state)||api==null)throw new IllegalStateException("local_hub_not_running");
+  return api.listDevices(business,outlet);
+ }
+ public static synchronized org.json.JSONObject revokeDevice(String business,String outlet,String actorRole,String deviceId)throws Exception{
+  if(!"running".equals(state)||api==null)throw new IllegalStateException("local_hub_not_running");
+  return api.revokeDevice(business,outlet,actorRole,deviceId);
  }
  @Override public void onCreate(){super.onCreate();createNotificationChannel();}
  @Override public int onStartCommand(Intent intent,int flags,int startId){
@@ -27,7 +34,7 @@ public final class LocalHubForegroundService extends Service {
   state="starting";lastError="";startForeground(NOTIFICATION_ID,notification("Starting local hub","Opening secure LAN listener."));
   try{api=new LocalHubApiHandler(this);LocalHubTlsIdentity.ensureFingerprint();InetAddress lan=findLanAddress();listener=new LocalHubHttpsServer(lan,4318,api);listener.start();hubUrl="https://"+lan.getHostAddress()+":4318";state="running";updateNotification("Local hub running","Secure kitchen LAN service active on port 4318.");}
   catch(Exception error){lastError=error.getClass().getSimpleName();state="error";stopHub();updateNotification("Local hub unavailable","Could not start secure LAN service.");stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
-  return START_NOT_STICKY;
+  return START_STICKY;
  }
  private static InetAddress findLanAddress()throws Exception{
   Enumeration<NetworkInterface> interfaces=NetworkInterface.getNetworkInterfaces();
