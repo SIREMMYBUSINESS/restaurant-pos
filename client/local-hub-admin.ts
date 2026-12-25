@@ -213,13 +213,13 @@ export function mountLocalHubAdministration(root: HTMLElement, onBack: () => voi
       await updateStatus();
       await loadDevices();
     } catch (error) { setStatus(error instanceof Error ? error.message : 'Hub could not start.', true); }
-    finally { if (!disposed) start.disabled = false; }
+    finally { if (!disposed) await updateStatus(); }
   });
   stop.addEventListener('click', async () => {
     stop.disabled = true;
     try { await LocalHub.stop(); await updateStatus(); }
     catch (error) { setStatus(error instanceof Error ? error.message : 'Hub could not stop.', true); }
-    finally { if (!disposed) stop.disabled = false; }
+    finally { if (!disposed) await updateStatus(); }
   });
   pairing.addEventListener('submit', event => { event.preventDefault(); void createCode(); });
   regenerate.addEventListener('click', () => { void createCode(); });
